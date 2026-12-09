@@ -3,6 +3,12 @@ package com.example.ui.battle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -40,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FastForward
@@ -55,6 +62,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Upgrade
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Pets
@@ -71,6 +79,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +88,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -90,7 +101,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.audio.AudioSettings
 import com.example.game.model.ArenaMapLayout
+import com.example.game.model.BattleMap
 import com.example.game.model.BattleState
+import com.example.game.model.CommanderPower
 import com.example.game.model.GameCatalog
 import com.example.game.model.KingdomState
 import com.example.game.model.MatchOutcome
@@ -99,6 +112,7 @@ import com.example.game.model.RoundWaveSpec
 import com.example.game.model.TowerEntity
 import com.example.game.model.TowerType
 import com.example.game.model.TroopType
+import com.example.ui.theme.BombardEmber
 import com.example.ui.theme.CrimsonBanner
 import com.example.ui.theme.CrimsonGlow
 import com.example.ui.theme.CrimsonSoft
@@ -109,6 +123,8 @@ import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianNight
 import com.example.ui.theme.OnGoldDark
 import com.example.ui.theme.ParchmentInk
+import com.example.ui.theme.PyreEmberGlow
+import com.example.ui.theme.PyreFlame
 import com.example.ui.theme.RoyalAzure
 import com.example.ui.theme.RoyalAzureGlow
 import com.example.ui.theme.RoyalAzureSoft
@@ -117,7 +133,17 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SlateSurfaceHigh
 import com.example.ui.theme.SovereignGold
 import com.example.ui.theme.SovereignGoldBright
+import java.util.Locale
 import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+private val BUILD_DOCK_TOWER_ORDER = listOf(
+    TowerType.ARCHER,
+    TowerType.FROST,
+    TowerType.ARCANE,
+    TowerType.PYRE,
+    TowerType.BOMBARD
+)
 
 @Composable
 fun BattleScreen(
@@ -129,6 +155,7 @@ fun BattleScreen(
     onSellTower: () -> Unit,
     onCycleTargeting: () -> Unit,
     onSummonTroop: (TroopType) -> Unit,
+    onActivatePower: (CommanderPower) -> Unit = {},
     onToggleSpeed: () -> Unit,
     onSetPaused: (Boolean) -> Unit,
     onRestart: () -> Unit,
@@ -146,8 +173,28 @@ fun BattleScreen(
         }
     }
 
+    val haptics = LocalHapticFeedback.current
+    val onBuildTowerWithHaptic: (TowerType) -> Unit = { tower ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onBuildTower(tower)
+    }
+    val onUpgradeTowerWithHaptic: () -> Unit = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        onUpgradeTower()
+    }
+    val onSummonTroopWithHaptic: (TroopType) -> Unit = { troop ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onSummonTroop(troop)
+    }
+    val onActivatePowerWithHaptic: (CommanderPower) -> Unit = { power ->
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        onActivatePower(power)
+    }
+
     val isAnimating = !state.isPaused && !state.isFinished
-    val isCurrentOvertime = !state.isPrepPhase && GameCatalog.roundWaveSpec(state.currentRound).isOvertime
+    val currentWaveSpec = if (state.isPrepPhase) null else GameCatalog.roundWaveSpec(state.currentRound)
+    val isCurrentOvertime = currentWaveSpec?.isOvertime == true
+    val isCurrentBoss = currentWaveSpec?.hasBoss == true
     val isAudioActive = audioSettings.musicEnabled || audioSettings.sfxEnabled
     val onToggleQuickMute: () -> Unit = {
         if (isAudioActive) {
@@ -157,6 +204,27 @@ fun BattleScreen(
             onToggleMusic()
             onToggleSfx()
         }
+    }
+
+    val playerBorderAccent = when {
+        state.player.isOvercharged -> SovereignGoldBright
+        state.player.isSummonsFrenzied -> PyreFlame
+        else -> RoyalAzure
+    }
+    val rivalBorderAccent = when {
+        state.rival.isOvercharged -> SovereignGoldBright
+        state.rival.isSummonsFrenzied -> RoyalAzureGlow
+        else -> CrimsonBanner
+    }
+    val rivalCornerPowerTag = when {
+        state.rival.isOvercharged -> "⚡ OVERCHARGE"
+        state.player.isSummonsFrenzied -> "WAR CRY"
+        else -> null
+    }
+    val rivalCornerPowerColor = when {
+        state.rival.isOvercharged -> SovereignGoldBright
+        state.player.isSummonsFrenzied -> PyreFlame
+        else -> null
     }
 
     Box(
@@ -199,8 +267,9 @@ fun BattleScreen(
                             PlayerHudBar(state = state, compact = true)
                             ArenaFrame(
                                 kingdom = state.player,
+                                map = state.map,
                                 label = "YOUR BASTION",
-                                borderAccent = RoyalAzure,
+                                borderAccent = playerBorderAccent,
                                 summonAccent = CrimsonBanner,
                                 shape = RoundedCornerShape(12.dp),
                                 isInteractive = true,
@@ -220,11 +289,12 @@ fun BattleScreen(
                                 .weight(1f)
                                 .fillMaxHeight()
                         ) {
-                            RivalHudBar(state = state, compact = true)
+                            RivalHudBar(state = state, compact = true, isAnimating = isAnimating)
                             ArenaFrame(
                                 kingdom = state.rival,
+                                map = state.map,
                                 label = "RIVAL KEEP",
-                                borderAccent = CrimsonBanner,
+                                borderAccent = rivalBorderAccent,
                                 summonAccent = RoyalAzureGlow,
                                 shape = RoundedCornerShape(12.dp),
                                 isInteractive = false,
@@ -232,6 +302,8 @@ fun BattleScreen(
                                 selectedPlotIndex = null,
                                 previewTowerType = null,
                                 onPlotTapped = {},
+                                powerBadgeLabel = rivalCornerPowerTag,
+                                powerBadgeColor = rivalCornerPowerColor,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -241,12 +313,19 @@ fun BattleScreen(
 
                     Spacer(Modifier.height(4.dp))
 
+                    CommanderPowersStrip(
+                        state = state,
+                        isAnimating = isAnimating,
+                        compact = true,
+                        onActivatePower = onActivatePowerWithHaptic
+                    )
+
                     BattleCommandDeck(
                         state = state,
-                        onSummonTroop = onSummonTroop,
+                        onSummonTroop = onSummonTroopWithHaptic,
                         onPreviewTower = onPreviewTower,
-                        onBuildTower = onBuildTower,
-                        onUpgradeTower = onUpgradeTower,
+                        onBuildTower = onBuildTowerWithHaptic,
+                        onUpgradeTower = onUpgradeTowerWithHaptic,
                         onSellTower = onSellTower,
                         onCycleTargeting = onCycleTargeting,
                         onDismissSelection = { onPlotTapped(null) }
@@ -256,13 +335,14 @@ fun BattleScreen(
                 // Portrait split-screen 1v1 layout
                 Column(modifier = Modifier.fillMaxSize()) {
                     // 1. Rival Top Status Bar
-                    RivalHudBar(state = state, compact = false)
+                    RivalHudBar(state = state, compact = false, isAnimating = isAnimating)
 
                     // 2. Top Arena (Rival Crimson Kingdom — your summoned troops attack here!)
                     ArenaFrame(
                         kingdom = state.rival,
+                        map = state.map,
                         label = "RIVAL KEEP",
-                        borderAccent = CrimsonBanner,
+                        borderAccent = rivalBorderAccent,
                         summonAccent = RoyalAzureGlow,
                         shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
                         isInteractive = false,
@@ -270,6 +350,8 @@ fun BattleScreen(
                         selectedPlotIndex = null,
                         previewTowerType = null,
                         onPlotTapped = {},
+                        powerBadgeLabel = rivalCornerPowerTag,
+                        powerBadgeColor = rivalCornerPowerColor,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -289,8 +371,9 @@ fun BattleScreen(
                     // 4. Bottom Arena (Player Royal Azure Kingdom — tap plots to build/upgrade!)
                     ArenaFrame(
                         kingdom = state.player,
+                        map = state.map,
                         label = "YOUR BASTION",
-                        borderAccent = RoyalAzure,
+                        borderAccent = playerBorderAccent,
                         summonAccent = CrimsonBanner,
                         shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
                         isInteractive = true,
@@ -308,13 +391,21 @@ fun BattleScreen(
                     // 5. Player Gold / Eco Breakdown / Castle HP Bar
                     PlayerHudBar(state = state, compact = false)
 
-                    // 6. Contextual Tactical Command Deck (Summon Rail / Tower Builder / Tower Inspector)
+                    // 6. Active Commander Powers Bar (Overcharge & War Cry)
+                    CommanderPowersStrip(
+                        state = state,
+                        isAnimating = isAnimating,
+                        compact = false,
+                        onActivatePower = onActivatePowerWithHaptic
+                    )
+
+                    // 7. Contextual Tactical Command Deck (Summon Rail / Tower Builder / Tower Inspector)
                     BattleCommandDeck(
                         state = state,
-                        onSummonTroop = onSummonTroop,
+                        onSummonTroop = onSummonTroopWithHaptic,
                         onPreviewTower = onPreviewTower,
-                        onBuildTower = onBuildTower,
-                        onUpgradeTower = onUpgradeTower,
+                        onBuildTower = onBuildTowerWithHaptic,
+                        onUpgradeTower = onUpgradeTowerWithHaptic,
                         onSellTower = onSellTower,
                         onCycleTargeting = onCycleTargeting,
                         onDismissSelection = { onPlotTapped(null) }
@@ -336,7 +427,8 @@ fun BattleScreen(
             RoundWaveBanner(
                 roundNumber = state.currentRound,
                 roundTitle = state.activeRoundTitle,
-                isOvertime = isCurrentOvertime
+                isOvertime = isCurrentOvertime,
+                hasBoss = isCurrentBoss
             )
         }
 
@@ -344,6 +436,7 @@ fun BattleScreen(
         if (state.isPaused && !state.isFinished) {
             PauseOverlayDialog(
                 commanderName = state.difficulty.commanderName,
+                mapTitle = state.map.title,
                 audioSettings = audioSettings,
                 onToggleMusic = onToggleMusic,
                 onToggleSfx = onToggleSfx,
@@ -368,6 +461,7 @@ fun BattleScreen(
 @Composable
 private fun ArenaFrame(
     kingdom: KingdomState,
+    map: BattleMap,
     label: String,
     borderAccent: Color,
     summonAccent: Color,
@@ -378,12 +472,14 @@ private fun ArenaFrame(
     previewTowerType: TowerType?,
     onPlotTapped: (Int?) -> Unit,
     modifier: Modifier = Modifier,
-    canvasTestTag: String? = null
+    canvasTestTag: String? = null,
+    powerBadgeLabel: String? = null,
+    powerBadgeColor: Color? = null
 ) {
     Box(
         modifier = modifier
             .clip(shape)
-            .border(1.5.dp, borderAccent.copy(alpha = 0.6f), shape)
+            .border(1.5.dp, borderAccent.copy(alpha = 0.65f), shape)
     ) {
         BattleArenaCanvas(
             kingdom = kingdom,
@@ -392,15 +488,19 @@ private fun ArenaFrame(
             previewTowerType = previewTowerType,
             onPlotTapped = onPlotTapped,
             modifier = if (canvasTestTag != null) Modifier.testTag(canvasTestTag) else Modifier,
-            isAnimating = isAnimating
+            isAnimating = isAnimating,
+            map = map
         )
-        // Positioned at BottomStart so it never overlaps the spawn gate at (0.05, 0.24)
+        // Positioned at BottomStart so it stays clear of spawn & castle gates across all 3 maps
         ArenaCornerOverlay(
             text = label,
             accent = borderAccent,
             waveCount = kingdom.activeStandardWaveCount,
             summonedCount = kingdom.activeSummonedCount,
             summonAccent = summonAccent,
+            powerBadgeLabel = powerBadgeLabel,
+            powerBadgeColor = powerBadgeColor,
+            isAnimating = isAnimating,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(6.dp)
@@ -415,8 +515,12 @@ private fun ArenaCornerOverlay(
     waveCount: Int,
     summonedCount: Int,
     summonAccent: Color,
+    powerBadgeLabel: String? = null,
+    powerBadgeColor: Color? = null,
+    isAnimating: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val badgePulse = rememberPowerPulseAlpha(active = powerBadgeLabel != null && isAnimating)
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(7.dp),
@@ -431,52 +535,123 @@ private fun ArenaCornerOverlay(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                color = ParchmentInk
+                color = ParchmentInk,
+                maxLines = 1
             )
             Text(
                 text = "Wave $waveCount",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                color = SovereignGoldBright
+                color = SovereignGoldBright,
+                maxLines = 1
             )
             Text(
                 text = "Summoned $summonedCount",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                color = summonAccent
+                color = summonAccent,
+                maxLines = 1
             )
+            if (powerBadgeLabel != null && powerBadgeColor != null) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = powerBadgeColor.copy(alpha = 0.22f * badgePulse),
+                    border = BorderStroke(0.8.dp, powerBadgeColor.copy(alpha = 0.9f * badgePulse))
+                ) {
+                    Text(
+                        text = powerBadgeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = powerBadgeColor,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun rememberPowerPulseAlpha(active: Boolean): Float {
+    if (!active) return 1f
+    val infiniteTransition = rememberInfiniteTransition(label = "power_pulse")
+    val pulse by infiniteTransition.animateFloat(
+        initialValue = 0.62f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "power_pulse_alpha"
+    )
+    return pulse
 }
 
 @Composable
 private fun RoundWaveBanner(
     roundNumber: Int,
     roundTitle: String,
-    isOvertime: Boolean
+    isOvertime: Boolean,
+    hasBoss: Boolean = false
 ) {
-    val accent = if (isOvertime) CrimsonGlow else SovereignGoldBright
+    val accent = when {
+        isOvertime -> CrimsonGlow
+        hasBoss -> SovereignGoldBright
+        else -> SovereignGoldBright
+    }
     val prefix = if (isOvertime) "OVERTIME R$roundNumber" else "ROUND $roundNumber"
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = ObsidianNight.copy(alpha = 0.90f),
-        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.85f)),
+        color = ObsidianNight.copy(alpha = 0.92f),
+        border = BorderStroke(
+            width = if (hasBoss) 2.dp else 1.5.dp,
+            color = if (hasBoss && !isOvertime) SovereignGoldBright else accent.copy(alpha = 0.85f)
+        ),
         modifier = Modifier.testTag("round_wave_banner")
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (hasBoss) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = if (isOvertime) CrimsonBanner else SovereignGold,
+                        modifier = Modifier.testTag("round_banner_boss_tag")
+                    ) {
+                        Text(
+                            text = "BOSS",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = if (isOvertime) ParchmentInk else OnGoldDark,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "$prefix • ${roundTitle.uppercase()}",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
-                text = "$prefix • ${roundTitle.uppercase()}",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Standard Wave Entering Both Lanes",
+                text = if (hasBoss) {
+                    "Boss Champion Leading Both Lanes • 2× Bounty"
+                } else {
+                    "Standard Wave Entering Both Lanes"
+                },
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = MutedSilver
+                color = if (hasBoss) SovereignGoldBright.copy(alpha = 0.9f) else MutedSilver
             )
         }
     }
@@ -485,8 +660,14 @@ private fun RoundWaveBanner(
 @Composable
 private fun RivalHudBar(
     state: BattleState,
-    compact: Boolean
+    compact: Boolean,
+    isAnimating: Boolean = true
 ) {
+    val rivalOvercharged = state.rival.isOvercharged
+    val rivalWarCryActive = state.player.isSummonsFrenzied
+    val hasActiveRivalPower = rivalOvercharged || rivalWarCryActive
+    val powerPulse = rememberPowerPulseAlpha(active = hasActiveRivalPower && isAnimating)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -505,7 +686,15 @@ private fun RivalHudBar(
                 modifier = Modifier
                     .size(if (compact) 26.dp else 32.dp)
                     .clip(CircleShape)
-                    .border(1.5.dp, CrimsonBanner, CircleShape)
+                    .border(
+                        width = if (hasActiveRivalPower) 2.dp else 1.5.dp,
+                        color = when {
+                            rivalOvercharged -> SovereignGoldBright.copy(alpha = powerPulse)
+                            rivalWarCryActive -> PyreFlame.copy(alpha = powerPulse)
+                            else -> CrimsonBanner
+                        },
+                        shape = CircleShape
+                    )
             )
             Spacer(Modifier.width(6.dp))
             Column {
@@ -516,13 +705,38 @@ private fun RivalHudBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "${state.difficulty.tierLabel} • ${state.rival.towers.size}/${ArenaMapLayout.MAX_TOWER_PLOTS} Towers",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MutedSilver,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (hasActiveRivalPower) {
+                    Row(
+                        modifier = Modifier.testTag("rival_active_power_badge"),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (rivalOvercharged) {
+                            RivalPowerChip(
+                                icon = Icons.Filled.Bolt,
+                                label = "OC ${"%.1f".format(Locale.US, state.rival.overchargeTimer)}s",
+                                color = SovereignGoldBright,
+                                pulseAlpha = powerPulse
+                            )
+                        }
+                        if (rivalWarCryActive) {
+                            RivalPowerChip(
+                                icon = Icons.Filled.Campaign,
+                                label = "CRY ${"%.1f".format(Locale.US, state.player.frenziedSummonsTimer)}s",
+                                color = PyreFlame,
+                                pulseAlpha = powerPulse
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "${state.difficulty.tierLabel} • ${state.rival.towers.size}/${ArenaMapLayout.MAX_TOWER_PLOTS} Towers",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSilver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -555,6 +769,43 @@ private fun RivalHudBar(
 }
 
 @Composable
+private fun RivalPowerChip(
+    icon: ImageVector,
+    label: String,
+    color: Color,
+    pulseAlpha: Float
+) {
+    Surface(
+        shape = RoundedCornerShape(5.dp),
+        color = color.copy(alpha = 0.20f * pulseAlpha),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.85f * pulseAlpha))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(10.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.ExtraBold
+                ),
+                color = color,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
 private fun CenterBattleStrip(
     state: BattleState,
     isCurrentOvertime: Boolean,
@@ -565,7 +816,7 @@ private fun CenterBattleStrip(
 ) {
     val mins = (state.elapsedSeconds.toInt()) / 60
     val secs = (state.elapsedSeconds.toInt()) % 60
-    val clockText = "%02d:%02d".format(mins, secs)
+    val clockText = "%02d:%02d".format(Locale.US, mins, secs)
     val waveSecs = ceil(state.waveTimer).toInt().coerceAtLeast(0)
     val dropSecs = state.incomeTimer.coerceAtLeast(0f)
     val incomeFlashing = state.player.incomeFlash > 0.05f
@@ -583,6 +834,21 @@ private fun CenterBattleStrip(
 
     val nextWaveSummary = remember(state.nextWaveSpec) {
         formatWaveComposition(state.nextWaveSpec)
+    }
+
+    val speedBg = when (state.speedMultiplier) {
+        3 -> BombardEmber
+        2 -> SovereignGold
+        else -> SlateSurfaceHigh
+    }
+    val speedBorder = when (state.speedMultiplier) {
+        3 -> PyreEmberGlow
+        2 -> SovereignGoldBright
+        else -> SlateBorder
+    }
+    val speedContentColor = when (state.speedMultiplier) {
+        3, 2 -> OnGoldDark
+        else -> ParchmentInk
     }
 
     Column(
@@ -639,7 +905,7 @@ private fun CenterBattleStrip(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "DROP ${"%.1f".format(dropSecs)}s / ${ArenaMapLayout.INCOME_TICK_SECONDS.toInt()}s",
+                        text = "DROP ${"%.1f".format(Locale.US, dropSecs)}s / ${ArenaMapLayout.INCOME_TICK_SECONDS.toInt()}s",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
@@ -685,15 +951,15 @@ private fun CenterBattleStrip(
                 }
             }
 
-            // 1x / 2x Speed Toggle
+            // 1x / 2x / 3x Speed Toggle
             Surface(
                 onClick = onToggleSpeed,
                 modifier = Modifier
-                    .size(width = 46.dp, height = 34.dp)
+                    .size(width = 48.dp, height = 34.dp)
                     .testTag("speed_toggle_button"),
                 shape = RoundedCornerShape(8.dp),
-                color = if (state.speedMultiplier == 2) SovereignGold else SlateSurfaceHigh,
-                border = BorderStroke(1.dp, if (state.speedMultiplier == 2) SovereignGoldBright else SlateBorder)
+                color = speedBg,
+                border = BorderStroke(1.dp, speedBorder)
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -703,14 +969,14 @@ private fun CenterBattleStrip(
                     Icon(
                         imageVector = Icons.Filled.FastForward,
                         contentDescription = stringResource(R.string.cd_toggle_speed),
-                        tint = if (state.speedMultiplier == 2) OnGoldDark else ParchmentInk,
+                        tint = speedContentColor,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(2.dp))
                     Text(
                         text = "${state.speedMultiplier}x",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (state.speedMultiplier == 2) OnGoldDark else ParchmentInk
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = speedContentColor
                     )
                 }
             }
@@ -763,7 +1029,8 @@ private fun CenterBattleStrip(
             }
         }
 
-        // Compact Next Standard Wave Preview Strip
+        // Compact Next Standard Wave Preview Strip (highlighted on Boss rounds)
+        val nextHasBoss = state.nextWaveSpec.hasBoss
         val nextPrefix = if (state.nextWaveSpec.isOvertime) {
             "NEXT OT R${state.nextWaveSpec.roundNumber}"
         } else {
@@ -773,22 +1040,69 @@ private fun CenterBattleStrip(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
-                .background(ObsidianNight.copy(alpha = 0.6f))
+                .background(
+                    when {
+                        nextHasBoss && state.nextWaveSpec.isOvertime -> CrimsonSoft.copy(alpha = 0.55f)
+                        nextHasBoss -> SovereignGold.copy(alpha = 0.14f)
+                        else -> ObsidianNight.copy(alpha = 0.6f)
+                    }
+                )
+                .then(
+                    if (nextHasBoss) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = if (state.nextWaveSpec.isOvertime) {
+                                CrimsonGlow.copy(alpha = 0.65f)
+                            } else {
+                                SovereignGoldBright.copy(alpha = 0.6f)
+                            },
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = 7.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "$nextPrefix • ${state.nextWaveSpec.title}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = if (state.nextWaveSpec.isOvertime) CrimsonGlow else SovereignGold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.weight(1f, fill = false)
-            )
+            ) {
+                if (nextHasBoss) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = if (state.nextWaveSpec.isOvertime) CrimsonBanner else SovereignGold,
+                        modifier = Modifier.testTag("next_wave_boss_tag")
+                    ) {
+                        Text(
+                            text = "BOSS",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = if (state.nextWaveSpec.isOvertime) ParchmentInk else OnGoldDark,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "$nextPrefix • ${state.nextWaveSpec.title}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = when {
+                        state.nextWaveSpec.isOvertime -> CrimsonGlow
+                        nextHasBoss -> SovereignGoldBright
+                        else -> SovereignGold
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Spacer(Modifier.width(6.dp))
             Text(
                 text = nextWaveSummary,
@@ -914,6 +1228,173 @@ private fun HudStatPill(
                 color = ParchmentInk,
                 maxLines = 1
             )
+        }
+    }
+}
+
+@Composable
+private fun CommanderPowersStrip(
+    state: BattleState,
+    isAnimating: Boolean,
+    compact: Boolean,
+    onActivatePower: (CommanderPower) -> Unit
+) {
+    val canCast = !state.isPaused && !state.isFinished
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = if (compact) 2.dp else 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CommanderPowerButton(
+            power = CommanderPower.OVERCHARGE,
+            icon = Icons.Filled.Bolt,
+            accent = SovereignGoldBright,
+            activeTimer = state.player.overchargeTimer,
+            cooldownRemaining = state.player.powerCooldownRemaining(CommanderPower.OVERCHARGE),
+            isReady = canCast && state.player.isPowerReady(CommanderPower.OVERCHARGE),
+            isAnimating = isAnimating,
+            compact = compact,
+            onClick = { onActivatePower(CommanderPower.OVERCHARGE) },
+            modifier = Modifier
+                .weight(1f)
+                .testTag("power_overcharge_button")
+        )
+        CommanderPowerButton(
+            power = CommanderPower.WAR_CRY,
+            icon = Icons.Filled.Campaign,
+            accent = PyreFlame,
+            activeTimer = state.rival.frenziedSummonsTimer,
+            cooldownRemaining = state.player.powerCooldownRemaining(CommanderPower.WAR_CRY),
+            isReady = canCast && state.player.isPowerReady(CommanderPower.WAR_CRY),
+            isAnimating = isAnimating,
+            compact = compact,
+            onClick = { onActivatePower(CommanderPower.WAR_CRY) },
+            modifier = Modifier
+                .weight(1f)
+                .testTag("power_war_cry_button")
+        )
+    }
+}
+
+@Composable
+private fun CommanderPowerButton(
+    power: CommanderPower,
+    icon: ImageVector,
+    accent: Color,
+    activeTimer: Float,
+    cooldownRemaining: Float,
+    isReady: Boolean,
+    isAnimating: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isActive = activeTimer > 0f
+    val pulseAlpha = rememberPowerPulseAlpha(active = (isActive || isReady) && isAnimating)
+    val buttonHeight = if (compact) 30.dp else 34.dp
+    val statusText = when {
+        isActive -> "${"%.1f".format(Locale.US, activeTimer)}s"
+        isReady -> "READY"
+        else -> "${ceil(cooldownRemaining).toInt().coerceAtLeast(1)}s"
+    }
+    val barProgress = when {
+        isActive -> (activeTimer / power.durationSeconds).coerceIn(0f, 1f)
+        isReady -> 1f
+        else -> (1f - cooldownRemaining / power.cooldownSeconds).coerceIn(0f, 1f)
+    }
+
+    Surface(
+        onClick = { if (isReady) onClick() },
+        enabled = isReady,
+        modifier = modifier.height(buttonHeight),
+        shape = RoundedCornerShape(9.dp),
+        color = when {
+            isActive -> accent.copy(alpha = 0.24f * pulseAlpha)
+            isReady -> accent.copy(alpha = 0.14f)
+            else -> SlateSurfaceHigh.copy(alpha = 0.72f)
+        },
+        border = BorderStroke(
+            width = if (isActive || isReady) 1.25.dp else 1.dp,
+            color = when {
+                isActive -> accent.copy(alpha = pulseAlpha)
+                isReady -> accent.copy(alpha = 0.72f + 0.24f * pulseAlpha)
+                else -> SlateBorder.copy(alpha = 0.6f)
+            }
+        )
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Subtle bottom progress sliver (duration countdown when active, recovery fill on cooldown)
+            if (!isReady) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(barProgress)
+                        .height(2.5.dp)
+                        .align(Alignment.BottomStart)
+                        .background(
+                            if (isActive) accent else accent.copy(alpha = 0.35f)
+                        )
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = power.title,
+                    tint = when {
+                        isActive || isReady -> accent
+                        else -> MutedSilver.copy(alpha = 0.6f)
+                    },
+                    modifier = Modifier.size(if (compact) 14.dp else 15.dp)
+                )
+                Text(
+                    text = power.shortLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = if (compact) 10.sp else 11.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = when {
+                        isActive || isReady -> ParchmentInk
+                        else -> MutedSilver.copy(alpha = 0.75f)
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(5.dp),
+                    color = when {
+                        isActive -> accent
+                        isReady -> accent.copy(alpha = 0.22f)
+                        else -> ObsidianNight.copy(alpha = 0.72f)
+                    },
+                    border = if (isReady) BorderStroke(0.8.dp, accent.copy(alpha = 0.65f)) else null
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = when {
+                            isActive -> OnGoldDark
+                            isReady -> accent
+                            else -> MutedSilver
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -1171,7 +1652,7 @@ private fun SummonTroopsDock(
                                 border = BorderStroke(1.dp, SovereignGold.copy(alpha = 0.65f))
                             ) {
                                 Text(
-                                    text = "${"%.1f".format(cd)}s",
+                                    text = "${"%.1f".format(Locale.US, cd)}s",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
@@ -1200,30 +1681,39 @@ private fun ConstructTowerDock(
     val previewAccent = activePreview.accentColor()
     val canBuildPreview = playerGold >= activePreview.buildCost
 
+    val previewStatsText = if (activePreview == TowerType.PYRE) {
+        "DMG ${activePreview.damageAt(1).toInt()} • Burn ${activePreview.burnDpsAt(1).toInt()}/s • -${activePreview.armorShredAt(1).toInt()} Arm"
+    } else {
+        "DMG ${activePreview.damageAt(1).toInt()} • ${"%.2f".format(Locale.US, activePreview.fireIntervalAt(1))}s • RNG ${(activePreview.rangeAt(1) * 100).toInt()}"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
         // Preview stat & synergy header + direct Build CTA
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = activePreview.title,
                         style = MaterialTheme.typography.labelMedium,
                         color = previewAccent,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
-                        text = "DMG ${activePreview.damageAt(1).toInt()} • ${"%.2f".format(activePreview.fireIntervalAt(1))}s • RNG ${(activePreview.rangeAt(1) * 100).toInt()}",
+                        text = previewStatsText,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                         color = ParchmentInk.copy(alpha = 0.85f),
                         maxLines = 1,
@@ -1233,10 +1723,10 @@ private fun ConstructTowerDock(
                 Text(
                     text = activePreview.synergyHint,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = if (activePreview.hasChillSynergy || activePreview == TowerType.FROST) {
-                        FrostCyan
-                    } else {
-                        MutedSilver
+                    color = when {
+                        activePreview == TowerType.PYRE -> PyreEmberGlow
+                        activePreview.hasChillSynergy || activePreview == TowerType.FROST -> FrostCyan
+                        else -> MutedSilver
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1284,11 +1774,12 @@ private fun ConstructTowerDock(
 
         Spacer(Modifier.height(4.dp))
 
+        // Crisp 5-column tower row sized to avoid any text truncation on 360dp portrait screens
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            TowerType.entries.forEach { tower ->
+            BUILD_DOCK_TOWER_ORDER.forEach { tower ->
                 val canAfford = playerGold >= tower.buildCost
                 val isPreviewed = tower == activePreview
                 val accent = tower.accentColor()
@@ -1303,7 +1794,7 @@ private fun ConstructTowerDock(
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .height(72.dp)
+                        .height(74.dp)
                         .testTag("build_${tower.name.lowercase()}"),
                     shape = RoundedCornerShape(10.dp),
                     color = when {
@@ -1324,7 +1815,7 @@ private fun ConstructTowerDock(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 3.dp, vertical = 5.dp),
+                            .padding(horizontal = 2.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -1335,21 +1826,28 @@ private fun ConstructTowerDock(
                         )
                         Text(
                             text = tower.shortName,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
                             color = if (canAfford || isPreviewed) ParchmentInk else MutedSilver.copy(alpha = 0.55f),
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = when {
-                                isPreviewed && canAfford -> "BUILD ${tower.buildCost}g"
-                                else -> "${tower.buildCost}g"
+                            text = if (isPreviewed && canAfford) {
+                                "✓ ${tower.buildCost}g"
+                            } else {
+                                "${tower.buildCost}g"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = if (isPreviewed && canAfford) 9.sp else 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = if (canAfford) SovereignGoldBright else CrimsonGlow,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1385,9 +1883,9 @@ private fun InspectTowerDock(
         "DMG $curDmg"
     }
     val rateText = if (nextLevel != null) {
-        "${"%.2f".format(curRate)}→${"%.2f".format(tower.type.fireIntervalAt(nextLevel))}s"
+        "${"%.2f".format(Locale.US, curRate)}→${"%.2f".format(Locale.US, tower.type.fireIntervalAt(nextLevel))}s"
     } else {
-        "${"%.2f".format(curRate)}s"
+        "${"%.2f".format(Locale.US, curRate)}s"
     }
     val rngText = if (nextLevel != null) {
         "RNG $curRng→${(tower.type.rangeAt(nextLevel) * 100).toInt()}"
@@ -1401,7 +1899,7 @@ private fun InspectTowerDock(
                 val nextSlow = ((1f - tower.type.slowFactorAt(nextLevel)) * 100).toInt()
                 "Slow $slowPct→$nextSlow%"
             } else {
-                "Slow $slowPct% (${"%.1f".format(tower.type.slowDurationAt(tower.level))}s)"
+                "Slow $slowPct% (${"%.1f".format(Locale.US, tower.type.slowDurationAt(tower.level))}s)"
             }
         }
 
@@ -1433,6 +1931,24 @@ private fun InspectTowerDock(
                 "Precision"
             }
         }
+
+        TowerType.PYRE -> {
+            val curBurn = tower.type.burnDpsAt(tower.level).toInt()
+            val curShred = tower.type.armorShredAt(tower.level).toInt()
+            if (nextLevel != null) {
+                val nextBurn = tower.type.burnDpsAt(nextLevel).toInt()
+                val nextShred = tower.type.armorShredAt(nextLevel).toInt()
+                "Burn $curBurn→$nextBurn/s • -$curShred→-$nextShred Arm"
+            } else {
+                "Burn $curBurn/s (${"%.1f".format(Locale.US, tower.type.burnDurationAt(tower.level))}s) • -$curShred Arm"
+            }
+        }
+    }
+
+    val statLine = if (tower.type == TowerType.PYRE) {
+        "$dmgText • $specialText"
+    } else {
+        "$dmgText • $rateText • $rngText • $specialText"
     }
 
     Column(
@@ -1454,26 +1970,32 @@ private fun InspectTowerDock(
                     level = tower.level,
                     modifier = Modifier.size(24.dp)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    text = "${currentTier.tierTitle} • Lv.${tower.level}",
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "${currentTier.tierTitle} Lv.${tower.level}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
                     color = ParchmentInk,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(3.dp))
                 Row {
                     repeat(tower.level) {
                         Icon(
                             imageVector = Icons.Filled.Star,
                             contentDescription = null,
                             tint = SovereignGoldBright,
-                            modifier = Modifier.size(11.dp)
+                            modifier = Modifier.size(10.dp)
                         )
                     }
                 }
-                Spacer(Modifier.width(6.dp))
+            }
+            Spacer(Modifier.width(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = SlateSurfaceHigh,
@@ -1481,24 +2003,47 @@ private fun InspectTowerDock(
                 ) {
                     Text(
                         text = "${tower.totalKills} kills",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
                         color = SovereignGoldBright,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .size(28.dp)
-                    .testTag("dismiss_inspect_dock")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.cd_dismiss_panel),
-                    tint = MutedSilver,
-                    modifier = Modifier.size(17.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = SlateSurfaceHigh,
+                    border = BorderStroke(1.dp, PyreEmberGlow.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("inspect_tower_damage")
+                ) {
+                    Text(
+                        text = formatCompactDamage(tower.totalDamageDealt),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = PyreEmberGlow,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .testTag("dismiss_inspect_dock")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.cd_dismiss_panel),
+                        tint = MutedSilver,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
 
@@ -1512,9 +2057,13 @@ private fun InspectTowerDock(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "$dmgText • $rateText • $rngText • $specialText",
+                    text = statLine,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = ParchmentInk.copy(alpha = 0.85f),
+                    color = if (tower.type == TowerType.PYRE) {
+                        PyreEmberGlow.copy(alpha = 0.92f)
+                    } else {
+                        ParchmentInk.copy(alpha = 0.85f)
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1693,6 +2242,7 @@ private fun InspectTowerDock(
 @Composable
 private fun PauseOverlayDialog(
     commanderName: String,
+    mapTitle: String = "",
     audioSettings: AudioSettings,
     onToggleMusic: () -> Unit,
     onToggleSfx: () -> Unit,
@@ -1733,7 +2283,7 @@ private fun PauseOverlayDialog(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Duel vs. $commanderName",
+                    text = if (mapTitle.isNotBlank()) "Duel vs. $commanderName • $mapTitle" else "Duel vs. $commanderName",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MutedSilver
                 )
@@ -1925,6 +2475,12 @@ private fun MatchResultOverlay(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MutedSilver
                 )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = summary.map.title,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = SovereignGold
+                )
 
                 Spacer(Modifier.height(14.dp))
 
@@ -2075,10 +2631,20 @@ private fun ResultStatBox(
     }
 }
 
+private fun formatCompactDamage(damage: Float): String {
+    val total = damage.toInt().coerceAtLeast(0)
+    return when {
+        total >= 10_000 -> "${"%.0f".format(total / 1000f)}k"
+        total >= 1_000 -> "${"%.1f".format(total / 1000f)}k"
+        else -> "$total"
+    }
+}
+
 fun TowerType.icon(): ImageVector = when (this) {
     TowerType.ARCHER -> Icons.Filled.GpsFixed
     TowerType.ARCANE -> Icons.Filled.AutoFixHigh
     TowerType.FROST -> Icons.Rounded.AcUnit
+    TowerType.PYRE -> Icons.Rounded.Whatshot
     TowerType.BOMBARD -> Icons.Filled.LocalFireDepartment
 }
 

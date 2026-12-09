@@ -40,7 +40,11 @@ enum class SoundEffect {
     WAVE_HORN,
     CASTLE_HIT,
     VICTORY_FANFARE,
-    DEFEAT_DIRGE
+    DEFEAT_DIRGE,
+    PYRE_BURN,
+    OVERCHARGE_CAST,
+    WAR_CRY_CAST,
+    BOSS_SPAWN
 }
 
 /**

@@ -34,6 +34,7 @@ object SoundBankGenerator {
     private const val NOTE_BB3 = 233.082
     private const val NOTE_C4 = 261.626
     private const val NOTE_D4 = 293.665
+    private const val NOTE_F4 = 349.228
     private const val NOTE_FS4 = 369.994
     private const val NOTE_A4 = 440.000
     private const val NOTE_D5 = 587.330
@@ -42,6 +43,7 @@ object SoundBankGenerator {
     private const val NOTE_D6 = 1174.659
     private const val NOTE_E6 = 1318.510
     private const val NOTE_F6 = 1396.913
+    private const val NOTE_FS6 = 1479.978
 
     fun generatePcm(effect: SoundEffect): ShortArray = when (effect) {
         SoundEffect.UI_CLICK -> synthesizeUiClick()
@@ -59,6 +61,10 @@ object SoundBankGenerator {
         SoundEffect.CASTLE_HIT -> synthesizeCastleHit()
         SoundEffect.VICTORY_FANFARE -> synthesizeVictoryFanfare()
         SoundEffect.DEFEAT_DIRGE -> synthesizeDefeatDirge()
+        SoundEffect.PYRE_BURN -> synthesizePyreBurn()
+        SoundEffect.OVERCHARGE_CAST -> synthesizeOverchargeCast()
+        SoundEffect.WAR_CRY_CAST -> synthesizeWarCryCast()
+        SoundEffect.BOSS_SPAWN -> synthesizeBossSpawn()
     }
 
     fun generateWav(effect: SoundEffect): ByteArray = encodeWav(generatePcm(effect), SAMPLE_RATE)
@@ -570,6 +576,246 @@ object SoundBankGenerator {
         return finalizeBuffer(buf, targetPeak = 0.84, fadeInMs = 4.0, fadeOutMs = 48.0, drive = 1.22)
     }
 
+    /** Alchemical flame ignition whoosh + bright crackling ember burst (260ms). */
+    private fun synthesizePyreBurn(): ShortArray {
+        val buf = allocMs(260)
+        val rng = DeterministicNoise(0xF1AE_260AL)
+        val bodyLp = OnePoleLowPass(SAMPLE_RATE)
+        val whooshSvf = StateVariableFilter(SAMPLE_RATE)
+        val searSvf = StateVariableFilter(SAMPLE_RATE)
+
+        var ignitePhase = 0.0
+        var overtonePhase = 0.0
+
+        // Layer 1: Alchemical ignition "fwoom" + turbulent roaring flame sweep
+        for (i in buf.indices) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val u = (t / 0.260).coerceIn(0.0, 1.0)
+
+            // Warm gas-ignition thump (195Hz -> 76Hz) for tactile impact distinct from Bombard sub-bass
+            val igniteFreq = 76.0 + 119.0 * exp(-t * 34.0)
+            ignitePhase += TWO_PI * igniteFreq / SAMPLE_RATE
+            overtonePhase += TWO_PI * (igniteFreq * 2.0) / SAMPLE_RATE
+            val igniteEnv = smoothAttack(t, 0.0025) * exp(-t * 24.0)
+            val ignitePop = (0.72 * sin(ignitePhase) + 0.28 * sin(overtonePhase) * exp(-t * 32.0)) * igniteEnv
+
+            val noiseA = rng.nextDouble()
+            val noiseB = rng.nextDouble()
+
+            // Organic flame-tongue flutter modulation
+            val flutter = 0.78 + 0.14 * sin(TWO_PI * 31.0 * t) + 0.08 * sin(TWO_PI * 53.0 * t + 1.1)
+
+            // Resonant flame whoosh sweeping briskly up on ignition (480Hz -> 1950Hz) then curling down (1950Hz -> 640Hz)
+            val whooshEnv = smoothAttack(t, 0.010) * exp(-t * 7.8) * flutter
+            val whooshHz = if (t < 0.048) {
+                480.0 + 1470.0 * (t / 0.048)
+            } else {
+                640.0 + 1310.0 * exp(-(t - 0.048) * 11.5)
+            }
+            val flameWhoosh = whooshSvf.bandPass(noiseA, cutoffHz = whooshHz, resonance = 1.65) * whooshEnv
+
+            // Warm roaring mid-low combustion core (920Hz -> 300Hz)
+            val coreCutoff = 300.0 + 620.0 * exp(-t * 8.5)
+            val coreEnv = smoothAttack(t, 0.008) * exp(-t * 9.0)
+            val flameCore = bodyLp.process(noiseA, cutoffHz = coreCutoff) * coreEnv
+
+            // Bright alchemical sear/sizzle sheen (2000Hz -> 3300Hz -> 2000Hz)
+            val searEnv = smoothAttack(t, 0.014) * sin(PI * u).pow(1.1) * exp(-t * 4.5)
+            val searHz = 2000.0 + 1300.0 * sin(PI * u)
+            val alchemicalSear = searSvf.bandPass(noiseB, cutoffHz = searHz, resonance = 1.75) * searEnv
+
+            buf[i] = 0.48 * ignitePop +
+                0.82 * flameWhoosh +
+                0.56 * flameCore +
+                0.38 * alchemicalSear
+        }
+
+        // Layer 2: Bright crackling ember burst (cluster of crisp deterministic micro-pops & sparks)
+        val crackleTimes = doubleArrayOf(0.018, 0.036, 0.058, 0.079, 0.104, 0.128, 0.155, 0.184, 0.214)
+        val crackleFreqs = doubleArrayOf(2050.0, 2780.0, 2320.0, 3140.0, 2180.0, 2940.0, 2490.0, 3020.0, 2120.0)
+        val crackleAmps = doubleArrayOf(0.36, 0.44, 0.34, 0.48, 0.40, 0.36, 0.32, 0.26, 0.20)
+        for (k in crackleTimes.indices) {
+            addEmberCracklePop(
+                buf = buf,
+                startSec = crackleTimes[k],
+                durSec = 0.028,
+                sparkFreqHz = crackleFreqs[k],
+                amp = crackleAmps[k],
+                seed = 0xF100L + k * 37L
+            )
+        }
+
+        return finalizeBuffer(buf, targetPeak = 0.80, fadeInMs = 1.5, fadeOutMs = 18.0, drive = 1.32)
+    }
+
+    /** Heroic surging golden-electric brass chord + shimmering arpeggio swell (540ms). */
+    private fun synthesizeOverchargeCast(): ShortArray {
+        val buf = allocMs(540)
+        val rng = DeterministicNoise(0x0CAE_540BL)
+        val surgeSvf = StateVariableFilter(SAMPLE_RATE)
+
+        // Layer 1: Rising golden-electric energy surge (FM harmonic charge sweep + filtered shimmer)
+        var carrierPhase = 0.0
+        var modPhase = 0.0
+        var shimmerPhase = 0.0
+        for (i in buf.indices) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val u = (t / 0.540).coerceIn(0.0, 1.0)
+
+            // Smooth surging pitch lift D4 -> D5 stabilizing into radiant electric shimmer
+            val riseFrac = 1.0 - exp(-t * 9.5)
+            val chargeFreq = NOTE_D4 + (NOTE_D5 - NOTE_D4) * riseFrac
+            carrierPhase += TWO_PI * chargeFreq / SAMPLE_RATE
+            modPhase += TWO_PI * (chargeFreq * 2.0) / SAMPLE_RATE
+            shimmerPhase += TWO_PI * (chargeFreq * 3.0) / SAMPLE_RATE
+
+            val surgeEnv = adsr(t, attack = 0.065, decay = 0.14, sustain = 0.52, release = 0.18, totalDur = 0.52)
+            val electricTrem = 0.84 + 0.16 * sin(TWO_PI * 26.0 * t)
+            val fmIndex = 0.95 * (1.0 - 0.55 * u)
+            val arcTone = (0.58 * sin(carrierPhase + fmIndex * sin(modPhase)) +
+                0.24 * sin(shimmerPhase) * (0.4 + 0.6 * riseFrac)) * surgeEnv * electricTrem
+
+            // Upward golden current sweep 700Hz -> 3600Hz -> 1900Hz
+            val whooshEnv = sin(PI * u).pow(1.2) * (0.85 + 0.15 * sin(TWO_PI * 34.0 * t))
+            val whooshHz = 700.0 + 2900.0 * sin(PI * min(u * 1.15, 1.0)).pow(1.3)
+            val currentWhoosh = surgeSvf.bandPass(rng.nextDouble(), cutoffHz = whooshHz, resonance = 2.0) * whooshEnv
+
+            buf[i] = 0.42 * arcTone + 0.30 * currentWhoosh
+        }
+
+        // Layer 2: Heroic surging golden brass chord (D major: D3 + A3 + D4 + F#4 + A4)
+        addBrassNote(buf, startSec = 0.015, durSec = 0.51, freqHz = NOTE_D3, amp = 0.38, attackSec = 0.075, vibratoHz = 5.4, vibratoDepth = 0.005, scoopCents = -32.0)
+        addBrassNote(buf, startSec = 0.025, durSec = 0.50, freqHz = NOTE_A3, amp = 0.34, attackSec = 0.075, vibratoHz = 5.5, vibratoDepth = 0.005, scoopCents = -28.0)
+        addBrassNote(buf, startSec = 0.040, durSec = 0.48, freqHz = NOTE_D4, amp = 0.34, attackSec = 0.070, vibratoHz = 5.6, vibratoDepth = 0.005, scoopCents = -24.0)
+        addBrassNote(buf, startSec = 0.055, durSec = 0.47, freqHz = NOTE_FS4, amp = 0.30, attackSec = 0.065, vibratoHz = 5.7, vibratoDepth = 0.006, scoopCents = -20.0)
+        addBrassNote(buf, startSec = 0.075, durSec = 0.45, freqHz = NOTE_A4, amp = 0.30, attackSec = 0.065, vibratoHz = 5.8, vibratoDepth = 0.006, scoopCents = -18.0)
+
+        // Layer 3: Shimmering ascending golden arpeggio swell (D5 -> F#5 -> A5 -> D6 -> E6 -> F#6)
+        addPluckedString(buf, startSec = 0.035, durSec = 0.38, freqHz = NOTE_D5, amp = 0.34, damping = 0.996, seed = 0x1301L)
+        addPluckedString(buf, startSec = 0.085, durSec = 0.36, freqHz = NOTE_FS5, amp = 0.36, damping = 0.996, seed = 0x1302L)
+        addPluckedString(buf, startSec = 0.135, durSec = 0.34, freqHz = NOTE_A5, amp = 0.38, damping = 0.996, seed = 0x1303L)
+        addWarmBell(buf, startSec = 0.135, durSec = 0.32, freqHz = NOTE_A5, amp = 0.18, decayRate = 8.0)
+
+        addPluckedString(buf, startSec = 0.185, durSec = 0.32, freqHz = NOTE_D6, amp = 0.40, damping = 0.996, seed = 0x1304L)
+        addGlacialBell(buf, startSec = 0.185, durSec = 0.33, freqHz = NOTE_D6, amp = 0.24, decayRate = 7.2)
+        addGlacialBell(buf, startSec = 0.235, durSec = 0.29, freqHz = NOTE_E6, amp = 0.24, decayRate = 7.5)
+        addWarmBell(buf, startSec = 0.285, durSec = 0.25, freqHz = NOTE_FS6, amp = 0.28, decayRate = 6.8)
+        addMetallicClink(buf, startSec = 0.288, durSec = 0.23, baseFreqHz = 2960.0, amp = 0.18, decayRate = 12.5)
+
+        return finalizeBuffer(buf, targetPeak = 0.85, fadeInMs = 3.0, fadeOutMs = 28.0, drive = 1.22)
+    }
+
+    /** Ferocious battle warhorn double-blast + rolling war-drum thunder (580ms). */
+    private fun synthesizeWarCryCast(): ShortArray {
+        val buf = allocMs(580)
+        val rng = DeterministicNoise(0xFA8C_580CL)
+        val raspSvf = StateVariableFilter(SAMPLE_RATE)
+        val thunderLp = OnePoleLowPass(SAMPLE_RATE)
+
+        // Layer 1: Rolling war-drum thunder cadence (rapid triplet pickup -> massive downbeat -> thunder tail)
+        addWarDrumHit(buf, startSec = 0.000, durSec = 0.13, startFreq = 152.0, endFreq = 58.0, amp = 0.44, seed = 0x1401L)
+        addWarDrumHit(buf, startSec = 0.072, durSec = 0.13, startFreq = 162.0, endFreq = 62.0, amp = 0.48, seed = 0x1402L)
+        addWarDrumHit(buf, startSec = 0.142, durSec = 0.14, startFreq = 170.0, endFreq = 64.0, amp = 0.54, seed = 0x1403L)
+        addWarDrumHit(buf, startSec = 0.215, durSec = 0.28, startFreq = 148.0, endFreq = 48.0, amp = 0.78, seed = 0x1404L)
+        addWarDrumHit(buf, startSec = 0.355, durSec = 0.21, startFreq = 132.0, endFreq = 50.0, amp = 0.42, seed = 0x1405L)
+        addWarDrumHit(buf, startSec = 0.455, durSec = 0.12, startFreq = 122.0, endFreq = 48.0, amp = 0.28, seed = 0x1406L)
+
+        // Layer 2: Ferocious battle warhorn double-blast (staccato charge call -> roaring D Dorian surge)
+        // Blast 1 (0.015s..0.180s): punchy call (D3 + A3 + D4)
+        addFierceHornNote(buf, startSec = 0.015, durSec = 0.165, freqHz = NOTE_D3, amp = 0.50, attackSec = 0.018, vibratoHz = 6.5, vibratoDepth = 0.005, scoopCents = -60.0)
+        addFierceHornNote(buf, startSec = 0.018, durSec = 0.162, freqHz = NOTE_A3, amp = 0.46, attackSec = 0.018, vibratoHz = 6.5, vibratoDepth = 0.005, scoopCents = -55.0)
+        addFierceHornNote(buf, startSec = 0.022, durSec = 0.158, freqHz = NOTE_D4, amp = 0.36, attackSec = 0.018, vibratoHz = 6.8, vibratoDepth = 0.006, scoopCents = -48.0)
+
+        // Blast 2 (0.215s..0.560s): ferocious sustained roar leaping into D minor/Dorian battle chord (D3 + A3 + F4 + A4)
+        addFierceHornNote(buf, startSec = 0.215, durSec = 0.345, freqHz = NOTE_D3, amp = 0.52, attackSec = 0.024, vibratoHz = 7.0, vibratoDepth = 0.008, scoopCents = -55.0)
+        addFierceHornNote(buf, startSec = 0.218, durSec = 0.342, freqHz = NOTE_A3, amp = 0.48, attackSec = 0.024, vibratoHz = 7.1, vibratoDepth = 0.008, scoopCents = -50.0)
+        addFierceHornNote(buf, startSec = 0.222, durSec = 0.338, freqHz = NOTE_F4, amp = 0.40, attackSec = 0.026, vibratoHz = 7.2, vibratoDepth = 0.009, scoopCents = -42.0)
+        addFierceHornNote(buf, startSec = 0.228, durSec = 0.330, freqHz = NOTE_A4, amp = 0.34, attackSec = 0.028, vibratoHz = 7.4, vibratoDepth = 0.009, scoopCents = -36.0)
+
+        // Layer 3: Battle-brass breath rasp + rolling low war-drum thunder wash
+        for (i in buf.indices) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val noise = rng.nextDouble()
+            val blast1Env = adsr(t - 0.015, attack = 0.018, decay = 0.04, sustain = 0.65, release = 0.035, totalDur = 0.165)
+            val blast2Env = adsr(t - 0.215, attack = 0.024, decay = 0.07, sustain = 0.72, release = 0.11, totalDur = 0.345)
+            val rasp = raspSvf.bandPass(noise, cutoffHz = 980.0, resonance = 1.6) * (blast1Env + blast2Env)
+            val thunderEnv = smoothAttack(t, 0.04) * exp(-max(0.0, t - 0.215) * 4.8)
+            val thunder = thunderLp.process(noise, cutoffHz = 230.0) * thunderEnv
+            buf[i] += 0.16 * rasp + 0.24 * thunder
+        }
+
+        return finalizeBuffer(buf, targetPeak = 0.86, fadeInMs = 2.0, fadeOutMs = 26.0, drive = 1.42)
+    }
+
+    /** Ominous deep resonant bronze gong + heavy low medieval brass fifth (900ms). */
+    private fun synthesizeBossSpawn(): ShortArray {
+        val buf = allocMs(900)
+        val rng = DeterministicNoise(0xB055_900DL)
+        val malletLp = OnePoleLowPass(SAMPLE_RATE)
+        val bronzeSvf = StateVariableFilter(SAMPLE_RATE)
+        val rumbleLp = OnePoleLowPass(SAMPLE_RATE)
+
+        // Layer 1: Deep resonant hammered bronze gong (mallet strike + nonlinear shimmer bloom)
+        val gongBase = NOTE_D2 // 73.416 Hz
+        val gongRatios = doubleArrayOf(0.75, 1.0, 1.414, 1.50, 2.02, 2.76, 3.58, 4.82, 6.14, 7.85)
+        val gongWeights = doubleArrayOf(0.32, 0.44, 0.24, 0.26, 0.22, 0.18, 0.14, 0.11, 0.08, 0.05)
+        val gongDecays = doubleArrayOf(1.6, 1.8, 2.3, 2.1, 2.6, 3.0, 3.4, 4.0, 4.6, 5.4)
+        val gongBloomWeights = doubleArrayOf(0.0, 0.05, 0.20, 0.10, 0.28, 0.40, 0.50, 0.58, 0.62, 0.65)
+        val nyquistLimit = SAMPLE_RATE * 0.44
+
+        var malletPhase = 0.0
+        for (i in buf.indices) {
+            val t = i.toDouble() / SAMPLE_RATE
+
+            // Deep padded-mallet impact thud (98Hz -> 40Hz)
+            val malletFreq = 40.0 + 58.0 * exp(-t * 24.0)
+            malletPhase += TWO_PI * malletFreq / SAMPLE_RATE
+            val malletEnv = smoothAttack(t, 0.003) * exp(-t * 12.5)
+            val noiseA = rng.nextDouble()
+            val malletSkin = malletLp.process(noiseA, cutoffHz = 280.0) * smoothAttack(t, 0.002) * exp(-t * 22.0)
+
+            // Hammered bronze gong partials with analytical strike-sag phase integral & secondary bloom (~110ms)
+            val strikeAtk = smoothAttack(t, 0.004)
+            val bloomCurve = (1.0 - exp(-t * 14.0)) * exp(-t * 2.6)
+            val slowBeat = 0.88 + 0.12 * sin(TWO_PI * 4.3 * t)
+            val fastShimmer = 0.90 + 0.10 * sin(TWO_PI * 11.7 * t)
+            val effectiveTime = t - (0.012 / 18.0) * (1.0 - exp(-18.0 * t))
+
+            var gongSum = 0.0
+            for (k in gongRatios.indices) {
+                val freq = gongBase * gongRatios[k]
+                if (freq < nyquistLimit) {
+                    val primaryEnv = strikeAtk * exp(-t * gongDecays[k])
+                    val bloomEnv = bloomCurve * gongBloomWeights[k] * fastShimmer
+                    gongSum += gongWeights[k] * sin(TWO_PI * freq * effectiveTime) * (primaryEnv + bloomEnv)
+                }
+            }
+
+            // Shimmering bronze crash wash (resonant bandpass sweeping 2100Hz -> 620Hz with gong bloom)
+            val washHz = 620.0 + 1480.0 * exp(-t * 4.2)
+            val washEnv = smoothAttack(t, 0.006) * exp(-t * 7.5) + 0.72 * bloomCurve
+            val bronzeWash = bronzeSvf.bandPass(rng.nextDouble(), cutoffHz = washHz, resonance = 1.85) * washEnv
+
+            // Ominous subterranean rumble beneath the bronze strike
+            val rumbleEnv = smoothAttack(t, 0.015) * exp(-t * 3.2)
+            val rumble = rumbleLp.process(noiseA, cutoffHz = 165.0) * rumbleEnv
+
+            buf[i] = 0.56 * sin(malletPhase) * malletEnv +
+                0.24 * malletSkin +
+                0.78 * gongSum * slowBeat +
+                0.28 * bronzeWash +
+                0.22 * rumble
+        }
+
+        // Layer 2: Heavy ominous low medieval brass fifth (D2 + A2 + D3 + dark A3 bloom)
+        addBrassNote(buf, startSec = 0.050, durSec = 0.82, freqHz = NOTE_D2, amp = 0.56, attackSec = 0.100, vibratoHz = 3.8, vibratoDepth = 0.005, scoopCents = -42.0)
+        addBrassNote(buf, startSec = 0.065, durSec = 0.80, freqHz = NOTE_A2, amp = 0.50, attackSec = 0.110, vibratoHz = 4.0, vibratoDepth = 0.005, scoopCents = -36.0)
+        addBrassNote(buf, startSec = 0.085, durSec = 0.78, freqHz = NOTE_D3, amp = 0.38, attackSec = 0.125, vibratoHz = 4.1, vibratoDepth = 0.006, scoopCents = -28.0)
+        addBrassNote(buf, startSec = 0.120, durSec = 0.72, freqHz = NOTE_A3, amp = 0.18, attackSec = 0.145, vibratoHz = 4.2, vibratoDepth = 0.006, scoopCents = -22.0)
+
+        return finalizeBuffer(buf, targetPeak = 0.86, fadeInMs = 2.5, fadeOutMs = 45.0, drive = 1.35)
+    }
+
     // -------------------------------------------------------------------------
     // Reusable DSP Synthesis Primitives
     // -------------------------------------------------------------------------
@@ -885,6 +1131,121 @@ object SoundBankGenerator {
             val tone = 0.72 * sin(phase) + 0.24 * sin(phase * 1.5) * exp(-t * 14.0) +
                 0.12 * sin(phase * 2.0) * exp(-t * 20.0)
             buf[i] += tone * env * amp
+        }
+    }
+
+    /** Crisp, bright crackling ember micro-pop combining a transient snap and rapid spark overtone. */
+    private fun addEmberCracklePop(
+        buf: DoubleArray,
+        startSec: Double,
+        durSec: Double,
+        sparkFreqHz: Double,
+        amp: Double,
+        seed: Long
+    ) {
+        val startIdx = (startSec * SAMPLE_RATE).roundToInt().coerceAtLeast(0)
+        val endIdx = min(buf.size, startIdx + (durSec * SAMPLE_RATE).roundToInt())
+        if (startIdx >= endIdx) return
+
+        val rng = DeterministicNoise(seed)
+        val svf = StateVariableFilter(SAMPLE_RATE)
+        val overtoneHz = min(sparkFreqHz * 1.38, 4450.0)
+
+        for (i in startIdx until endIdx) {
+            val t = (i - startIdx).toDouble() / SAMPLE_RATE
+            val atk = smoothAttack(t, 0.0010)
+            val snapEnv = atk * exp(-t * 165.0)
+            val sparkEnv = atk * exp(-t * 110.0)
+            val snap = svf.bandPass(rng.nextDouble(), cutoffHz = sparkFreqHz.coerceAtMost(3600.0), resonance = 1.9)
+            val spark = 0.65 * sin(TWO_PI * sparkFreqHz * t) + 0.35 * sin(TWO_PI * overtoneHz * t)
+            buf[i] += (0.68 * snap * snapEnv + 0.42 * spark * sparkEnv) * amp
+        }
+    }
+
+    /** Punchy war-drum strike with tight membrane pitch drop and resonant drum-skin body. */
+    private fun addWarDrumHit(
+        buf: DoubleArray,
+        startSec: Double,
+        durSec: Double,
+        startFreq: Double,
+        endFreq: Double,
+        amp: Double,
+        seed: Long
+    ) {
+        val startIdx = (startSec * SAMPLE_RATE).roundToInt().coerceAtLeast(0)
+        val endIdx = min(buf.size, startIdx + (durSec * SAMPLE_RATE).roundToInt())
+        if (startIdx >= endIdx) return
+
+        val rng = DeterministicNoise(seed)
+        val skinLp = OnePoleLowPass(SAMPLE_RATE)
+        var phase = 0.0
+        val decayRate = 4.2 / max(durSec, 0.06)
+
+        for (i in startIdx until endIdx) {
+            val t = (i - startIdx).toDouble() / SAMPLE_RATE
+            val freq = endFreq + (startFreq - endFreq) * exp(-t * 36.0)
+            phase += TWO_PI * freq / SAMPLE_RATE
+            val bodyEnv = smoothAttack(t, 0.0018) * exp(-t * decayRate)
+            val skinEnv = smoothAttack(t, 0.0010) * exp(-t * 52.0)
+            val body = 0.78 * sin(phase) + 0.24 * sin(phase * 1.98) * exp(-t * 24.0)
+            val skin = skinLp.process(rng.nextDouble(), cutoffHz = 560.0)
+            buf[i] += (body * bodyEnv + 0.36 * skin * skinEnv) * amp
+        }
+    }
+
+    /**
+     * Aggressive battle warhorn tone with bright brassy upper harmonics, raw snarling drive,
+     * brisk bite attack, and pronounced pitch scoop.
+     */
+    private fun addFierceHornNote(
+        buf: DoubleArray,
+        startSec: Double,
+        durSec: Double,
+        freqHz: Double,
+        amp: Double,
+        attackSec: Double,
+        vibratoHz: Double,
+        vibratoDepth: Double,
+        scoopCents: Double = -50.0
+    ) {
+        val startIdx = (startSec * SAMPLE_RATE).roundToInt().coerceAtLeast(0)
+        val endIdx = min(buf.size, startIdx + (durSec * SAMPLE_RATE).roundToInt())
+        if (startIdx >= endIdx) return
+
+        val releaseSec = min(durSec * 0.32, 0.11)
+        val decaySec = min(durSec * 0.20, 0.07)
+        var phase = 0.0
+
+        for (i in startIdx until endIdx) {
+            val t = (i - startIdx).toDouble() / SAMPLE_RATE
+            val env = adsr(t, attack = attackSec, decay = decaySec, sustain = 0.84, release = releaseSec, totalDur = durSec)
+            if (env <= 1e-6) continue
+
+            val scoopRatio = 2.0.pow((scoopCents * exp(-t * 55.0)) / 1200.0)
+            val vibRamp = ((t - attackSec * 0.7) / 0.08).coerceIn(0.0, 1.0)
+            val vib = 1.0 + vibratoDepth * vibRamp * sin(TWO_PI * vibratoHz * t)
+            val instFreq = freqHz * scoopRatio * vib
+
+            phase += TWO_PI * instFreq / SAMPLE_RATE
+            val s = sin(phase)
+            val c = cos(phase)
+            val s2 = 2.0 * s * c
+            val s3 = s * (3.0 - 4.0 * s * s)
+            val s4 = 4.0 * s * c * (1.0 - 2.0 * s * s)
+            val s5 = s * (5.0 - 20.0 * s * s + 16.0 * s * s * s * s)
+            val s6 = 2.0 * s3 * (c * (4.0 * c * c - 3.0))
+
+            // Brighter, fiercer brassy harmonic blend with mild tanh snarl
+            val bright = env
+            val rawTone = 0.42 * s +
+                0.30 * s2 +
+                0.24 * s3 * (0.55 + 0.45 * bright) +
+                0.16 * s4 * bright +
+                0.10 * s5 * bright +
+                0.06 * s6 * bright * bright
+            val snarled = tanh(rawTone * 1.45)
+
+            buf[i] += snarled * env * amp
         }
     }
 

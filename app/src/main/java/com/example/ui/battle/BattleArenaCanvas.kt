@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.example.game.model.ArenaMapLayout
+import com.example.game.model.BattleMap
 import com.example.game.model.EffectKind
 import com.example.game.model.KingdomState
 import com.example.game.model.ProjectileEntity
@@ -57,6 +58,8 @@ import com.example.ui.theme.PlayerMeadowLight
 import com.example.ui.theme.PlayerMeadowMid
 import com.example.ui.theme.PlayerRoadEdge
 import com.example.ui.theme.PlayerRoadFill
+import com.example.ui.theme.PyreEmberGlow
+import com.example.ui.theme.PyreFlame
 import com.example.ui.theme.RivalMoorDeep
 import com.example.ui.theme.RivalMoorLight
 import com.example.ui.theme.RivalMoorMid
@@ -119,20 +122,62 @@ private data class ArenaStaticDecor(
     val scatterProps: List<GroundScatterProp>
 )
 
-private fun buildArenaStaticDecor(): ArenaStaticDecor {
-    var rngState = 0x5EED4A91L
+private val SwitchbackMainBrookPoints = listOf(
+    Vec2(-0.02f, 0.07f),
+    Vec2(0.18f, 0.06f),
+    Vec2(0.36f, 0.08f),
+    Vec2(0.45f, 0.14f),
+    Vec2(0.47f, 0.20f),
+    Vec2(0.465f, 0.35f),
+    Vec2(0.495f, 0.50f),
+    Vec2(0.515f, 0.65f),
+    Vec2(0.54f, 0.80f),
+    Vec2(0.61f, 0.91f),
+    Vec2(0.80f, 0.94f),
+    Vec2(1.02f, 0.93f)
+)
+
+private val SwitchbackSouthWestBrookPoints = listOf(
+    Vec2(-0.02f, 0.89f),
+    Vec2(0.18f, 0.94f),
+    Vec2(0.42f, 0.94f),
+    Vec2(0.61f, 0.91f)
+)
+
+private val SwitchbackNorthEastBrookPoints = listOf(
+    Vec2(0.84f, -0.02f),
+    Vec2(0.94f, 0.09f),
+    Vec2(1.02f, 0.22f)
+)
+
+private val SwitchbackBridgeCenters = listOf(
+    Vec2(0.47f, 0.20f),
+    Vec2(0.495f, 0.50f),
+    Vec2(0.54f, 0.80f)
+)
+
+private val CitadelBrazierPositions = listOf(
+    Vec2(0.33f, 0.13f),
+    Vec2(0.65f, 0.13f),
+    Vec2(0.36f, 0.32f),
+    Vec2(0.62f, 0.32f)
+)
+
+private fun buildArenaStaticDecor(map: BattleMap): ArenaStaticDecor {
+    var rngState = 0x5EED4A91L xor (map.ordinal.toLong() * 0x1F3D5B79L)
     fun nextFloat(): Float {
         rngState = (rngState * 1664525L + 1013904223L) and 0x7FFFFFFFL
         return (rngState and 0xFFFFFL).toFloat() / 0x100000.toFloat()
     }
 
-    // 1. Sample 42 cobblestone stations cleanly oriented along ArenaMapLayout
-    val stationCount = 42
+    // 1. Sample cobblestone stations scaled cleanly to the selected map's path length
+    val baseLen = ArenaMapLayout.totalPathLength(BattleMap.KINGSROAD_CROSSING)
+    val stationCount = ((ArenaMapLayout.totalPathLength(map) / baseLen) * 42f).toInt().coerceIn(34, 56)
     val cobbleStations = ArrayList<CobbleStation>(stationCount)
     for (i in 0 until stationCount) {
         val progress = 0.025f + (i.toFloat() / (stationCount - 1).toFloat()) * 0.95f
-        val pos = ArenaMapLayout.samplePosition(progress)
-        val dir = ArenaMapLayout.sampleDirection(progress)
+        val pos = ArenaMapLayout.samplePosition(progress, map)
+        val dir = ArenaMapLayout.sampleDirection(progress, map)
         val pieces = if (i % 2 == 0) {
             listOf(
                 CobblePiece(
@@ -178,47 +223,78 @@ private fun buildArenaStaticDecor(): ArenaStaticDecor {
         cobbleStations.add(CobbleStation(pos = pos, dir = dir, pieces = pieces))
     }
 
-    // 2. Subtle directional travel chevrons centered on each straight stretch of the S-curve
-    val chevronProgresses = listOf(0.08f, 0.22f, 0.33f, 0.50f, 0.67f, 0.78f, 0.89f)
+    // 2. Subtle directional travel chevrons centered on straight stretches of the selected map
+    val chevronProgresses = when (map) {
+        BattleMap.KINGSROAD_CROSSING -> listOf(0.08f, 0.22f, 0.33f, 0.50f, 0.67f, 0.78f, 0.89f)
+        BattleMap.TWIN_SWITCHBACK -> listOf(0.08f, 0.22f, 0.37f, 0.50f, 0.64f, 0.79f, 0.91f)
+        BattleMap.CITADEL_GAUNTLET -> listOf(0.07f, 0.24f, 0.42f, 0.58f, 0.76f, 0.92f)
+    }
     val roadChevrons = chevronProgresses.map { prog ->
         RoadChevronSample(
-            pos = ArenaMapLayout.samplePosition(prog),
-            dir = ArenaMapLayout.sampleDirection(prog)
+            pos = ArenaMapLayout.samplePosition(prog, map),
+            dir = ArenaMapLayout.sampleDirection(prog, map)
         )
     }
 
-    // 3. Curated perimeter landmarks (multi-tiered evergreen pines / faceted obsidian crags)
-    val landmarks = listOf(
-        TerrainLandmark(Vec2(0.055f, 0.70f), scale = 1.04f, rotationSeed = 0.2f, variant = 0),
-        TerrainLandmark(Vec2(0.095f, 0.84f), scale = 1.15f, rotationSeed = 1.1f, variant = 1),
-        TerrainLandmark(Vec2(0.042f, 0.90f), scale = 0.82f, rotationSeed = 2.4f, variant = 2),
-        TerrainLandmark(Vec2(0.055f, 0.51f), scale = 0.88f, rotationSeed = 0.8f, variant = 1),
-        TerrainLandmark(Vec2(0.16f, 0.085f), scale = 0.96f, rotationSeed = 1.7f, variant = 0),
-        TerrainLandmark(Vec2(0.24f, 0.075f), scale = 0.78f, rotationSeed = 2.9f, variant = 2),
-        TerrainLandmark(Vec2(0.385f, 0.085f), scale = 0.86f, rotationSeed = 0.5f, variant = 1),
-        TerrainLandmark(Vec2(0.585f, 0.085f), scale = 0.90f, rotationSeed = 2.1f, variant = 0),
-        TerrainLandmark(Vec2(0.945f, 0.55f), scale = 1.00f, rotationSeed = 1.4f, variant = 1),
-        TerrainLandmark(Vec2(0.935f, 0.77f), scale = 1.12f, rotationSeed = 0.3f, variant = 0),
-        TerrainLandmark(Vec2(0.895f, 0.90f), scale = 0.86f, rotationSeed = 2.6f, variant = 2),
-        TerrainLandmark(Vec2(0.295f, 0.91f), scale = 0.80f, rotationSeed = 1.9f, variant = 2),
-        TerrainLandmark(Vec2(0.68f, 0.91f), scale = 0.84f, rotationSeed = 0.7f, variant = 1)
-    )
+    // 3. Curated perimeter landmarks tailored per map layout
+    val landmarks = when (map) {
+        BattleMap.KINGSROAD_CROSSING -> listOf(
+            TerrainLandmark(Vec2(0.055f, 0.70f), scale = 1.04f, rotationSeed = 0.2f, variant = 0),
+            TerrainLandmark(Vec2(0.095f, 0.84f), scale = 1.15f, rotationSeed = 1.1f, variant = 1),
+            TerrainLandmark(Vec2(0.042f, 0.90f), scale = 0.82f, rotationSeed = 2.4f, variant = 2),
+            TerrainLandmark(Vec2(0.055f, 0.51f), scale = 0.88f, rotationSeed = 0.8f, variant = 1),
+            TerrainLandmark(Vec2(0.16f, 0.085f), scale = 0.96f, rotationSeed = 1.7f, variant = 0),
+            TerrainLandmark(Vec2(0.24f, 0.075f), scale = 0.78f, rotationSeed = 2.9f, variant = 2),
+            TerrainLandmark(Vec2(0.385f, 0.085f), scale = 0.86f, rotationSeed = 0.5f, variant = 1),
+            TerrainLandmark(Vec2(0.585f, 0.085f), scale = 0.90f, rotationSeed = 2.1f, variant = 0),
+            TerrainLandmark(Vec2(0.945f, 0.55f), scale = 1.00f, rotationSeed = 1.4f, variant = 1),
+            TerrainLandmark(Vec2(0.935f, 0.77f), scale = 1.12f, rotationSeed = 0.3f, variant = 0),
+            TerrainLandmark(Vec2(0.895f, 0.90f), scale = 0.86f, rotationSeed = 2.6f, variant = 2),
+            TerrainLandmark(Vec2(0.295f, 0.91f), scale = 0.80f, rotationSeed = 1.9f, variant = 2),
+            TerrainLandmark(Vec2(0.68f, 0.91f), scale = 0.84f, rotationSeed = 0.7f, variant = 1)
+        )
 
-    // 4. Deterministically scattered rocks/crystals, wildflowers/ember cracks, and grass/ash props
-    val scatterProps = ArrayList<GroundScatterProp>(28)
+        BattleMap.TWIN_SWITCHBACK -> listOf(
+            TerrainLandmark(Vec2(0.58f, 0.08f), scale = 0.92f, rotationSeed = 0.4f, variant = 0),
+            TerrainLandmark(Vec2(0.76f, 0.09f), scale = 1.04f, rotationSeed = 1.5f, variant = 1),
+            TerrainLandmark(Vec2(0.89f, 0.17f), scale = 0.86f, rotationSeed = 2.3f, variant = 2),
+            TerrainLandmark(Vec2(0.95f, 0.48f), scale = 0.96f, rotationSeed = 0.9f, variant = 1),
+            TerrainLandmark(Vec2(0.055f, 0.50f), scale = 0.94f, rotationSeed = 1.8f, variant = 0),
+            TerrainLandmark(Vec2(0.075f, 0.79f), scale = 0.88f, rotationSeed = 2.7f, variant = 2),
+            TerrainLandmark(Vec2(0.25f, 0.095f), scale = 0.82f, rotationSeed = 1.1f, variant = 1),
+            TerrainLandmark(Vec2(0.72f, 0.91f), scale = 0.84f, rotationSeed = 0.3f, variant = 0),
+            TerrainLandmark(Vec2(0.92f, 0.92f), scale = 0.88f, rotationSeed = 2.0f, variant = 2)
+        ).filter { lm -> isClearOfGameplay(lm.pos, map, emptyList(), emptyList(), allowNearEdge = true) }
+
+        BattleMap.CITADEL_GAUNTLET -> listOf(
+            TerrainLandmark(Vec2(0.09f, 0.14f), scale = 0.92f, rotationSeed = 0.2f, variant = 0),
+            TerrainLandmark(Vec2(0.20f, 0.13f), scale = 0.82f, rotationSeed = 1.2f, variant = 1),
+            TerrainLandmark(Vec2(0.79f, 0.13f), scale = 0.82f, rotationSeed = 2.1f, variant = 1),
+            TerrainLandmark(Vec2(0.90f, 0.14f), scale = 0.92f, rotationSeed = 0.7f, variant = 0),
+            TerrainLandmark(Vec2(0.09f, 0.85f), scale = 0.88f, rotationSeed = 1.6f, variant = 0),
+            TerrainLandmark(Vec2(0.32f, 0.85f), scale = 0.86f, rotationSeed = 2.5f, variant = 2),
+            TerrainLandmark(Vec2(0.49f, 0.85f), scale = 0.96f, rotationSeed = 0.4f, variant = 0),
+            TerrainLandmark(Vec2(0.66f, 0.85f), scale = 0.86f, rotationSeed = 1.9f, variant = 2),
+            TerrainLandmark(Vec2(0.90f, 0.85f), scale = 0.88f, rotationSeed = 2.8f, variant = 1)
+        ).filter { lm -> isClearOfGameplay(lm.pos, map, emptyList(), emptyList(), allowNearEdge = true) }
+    }
+
+    // 4. Deterministically scattered ground props clear of gameplay paths, plots, gates, and water/braziers
+    val targetScatterCount = if (map == BattleMap.CITADEL_GAUNTLET) 18 else 26
+    val scatterProps = ArrayList<GroundScatterProp>(targetScatterCount + 2)
     var attempts = 0
-    while (scatterProps.size < 26 && attempts < 220) {
+    while (scatterProps.size < targetScatterCount && attempts < 260) {
         attempts++
         val candidate = Vec2(
-            x = 0.05f + nextFloat() * 0.90f,
-            y = 0.06f + nextFloat() * 0.88f
+            x = 0.06f + nextFloat() * 0.88f,
+            y = 0.07f + nextFloat() * 0.86f
         )
-        if (!isClearOfGameplay(candidate, landmarks, scatterProps)) continue
+        if (!isClearOfGameplay(candidate, map, landmarks, scatterProps)) continue
         val roll = nextFloat()
         val kind = when {
-            roll < 0.36f -> 0 // mossy rock / obsidian crystal shard
-            roll < 0.72f -> 1 // wildflower cluster / glowing ember crack
-            else -> 2         // grass tuft / slate ash rubble
+            roll < 0.36f -> 0 // mossy rock / obsidian crystal shard / carved paver
+            roll < 0.72f -> 1 // wildflower cluster / glowing ember crack / inlaid stone rune
+            else -> 2         // grass tuft / slate ash rubble / weathered stone crack
         }
         scatterProps.add(
             GroundScatterProp(
@@ -249,19 +325,47 @@ private fun pointToSegmentDistance(p: Vec2, a: Vec2, b: Vec2): Float {
     return hypot(p.x - projX, p.y - projY)
 }
 
+private fun pointToPolylineDistance(p: Vec2, polyline: List<Vec2>): Float {
+    var best = Float.MAX_VALUE
+    for (i in 1 until polyline.size) {
+        val d = pointToSegmentDistance(p, polyline[i - 1], polyline[i])
+        if (d < best) best = d
+    }
+    return best
+}
+
 private fun isClearOfGameplay(
     p: Vec2,
+    map: BattleMap,
     landmarks: List<TerrainLandmark>,
-    existing: List<GroundScatterProp>
+    existing: List<GroundScatterProp>,
+    allowNearEdge: Boolean = false
 ): Boolean {
-    if (p.distanceTo(ArenaMapLayout.spawnGate) < 0.135f) return false
-    if (p.distanceTo(ArenaMapLayout.castleGate) < 0.145f) return false
-    for (plot in ArenaMapLayout.buildPlots) {
+    if (p.distanceTo(ArenaMapLayout.spawnGate(map)) < 0.135f) return false
+    if (p.distanceTo(ArenaMapLayout.castleGate(map)) < 0.145f) return false
+    for (plot in ArenaMapLayout.buildPlots(map)) {
         if (p.distanceTo(plot) < 0.098f) return false
     }
-    val pts = ArenaMapLayout.pathPoints
+    val pts = ArenaMapLayout.pathPoints(map)
     for (i in 1 until pts.size) {
         if (pointToSegmentDistance(p, pts[i - 1], pts[i]) < 0.088f) return false
+    }
+    when (map) {
+        BattleMap.KINGSROAD_CROSSING -> Unit
+        BattleMap.TWIN_SWITCHBACK -> {
+            if (pointToPolylineDistance(p, SwitchbackMainBrookPoints) < 0.068f) return false
+            if (pointToPolylineDistance(p, SwitchbackSouthWestBrookPoints) < 0.060f) return false
+            if (pointToPolylineDistance(p, SwitchbackNorthEastBrookPoints) < 0.060f) return false
+        }
+
+        BattleMap.CITADEL_GAUNTLET -> {
+            if (!allowNearEdge && (p.x < 0.08f || p.x > 0.92f || p.y < 0.09f || p.y > 0.91f)) {
+                return false
+            }
+            for (brazier in CitadelBrazierPositions) {
+                if (p.distanceTo(brazier) < 0.065f) return false
+            }
+        }
     }
     for (lm in landmarks) {
         if (p.distanceTo(lm.pos) < 0.062f) return false
@@ -273,11 +377,11 @@ private fun isClearOfGameplay(
 }
 
 /**
- * Custom Jetpack Compose Canvas rendering one kingdom's tabletop battlefield:
- * painterly layered terrain with contours & props, cobblestone road with oriented paving stones,
- * carved runic spawn portal, multi-tower royal citadel keep, beveled octagonal build plots,
- * shaded 4-tier fantasy towers, animated directional troop models, homing projectiles,
- * and clamped combat/economy visual effects.
+ * Custom Jetpack Compose Canvas rendering one kingdom's tabletop battlefield across all
+ * selectable [BattleMap] layouts: painterly terrain with map-distinct biomes, cobblestone road
+ * with oriented paving stones, carved runic spawn portal, multi-tower royal citadel keep,
+ * beveled octagonal build plots, shaded 4-tier fantasy towers, animated directional troop models,
+ * boss champions, live status auras, homing projectiles, and clamped combat/economy visual effects.
  */
 @Composable
 fun BattleArenaCanvas(
@@ -287,7 +391,8 @@ fun BattleArenaCanvas(
     previewTowerType: TowerType?,
     onPlotTapped: (Int?) -> Unit,
     modifier: Modifier = Modifier,
-    isAnimating: Boolean = true
+    isAnimating: Boolean = true,
+    map: BattleMap = BattleMap.KINGSROAD_CROSSING
 ) {
     val pulsePhase: Float
     val spinPhase: Float
@@ -318,7 +423,7 @@ fun BattleArenaCanvas(
         spinPhase = 0f
     }
 
-    val staticDecor = remember { buildArenaStaticDecor() }
+    val staticDecor = remember(map) { buildArenaStaticDecor(map) }
 
     val floatingTextPaint = remember {
         Paint().apply {
@@ -329,6 +434,7 @@ fun BattleArenaCanvas(
     }
 
     val currentOnPlotTapped by rememberUpdatedState(onPlotTapped)
+    val currentMap by rememberUpdatedState(map)
 
     val tapModifier = if (isInteractive) {
         Modifier.pointerInput(Unit) {
@@ -339,7 +445,7 @@ fun BattleArenaCanvas(
                 var bestDistPx = hitRadiusPx
                 val widthF = size.width.toFloat()
                 val heightF = size.height.toFloat()
-                ArenaMapLayout.buildPlots.forEachIndexed { idx, plot ->
+                ArenaMapLayout.buildPlots(currentMap).forEachIndexed { idx, plot ->
                     val plotX = plot.x * widthF
                     val plotY = plot.y * heightF
                     val distPx = hypot(offset.x - plotX, offset.y - plotY)
@@ -361,14 +467,15 @@ fun BattleArenaCanvas(
             .then(tapModifier)
     ) {
         val isPlayer = kingdom.side == Side.PLAYER
-        drawTerrainBackdrop(isPlayer, staticDecor, pulsePhase)
-        drawCobblestoneRoad(isPlayer, staticDecor)
-        drawSpawnGate(kingdom, isPlayer, pulsePhase, spinPhase, floatingTextPaint)
-        drawCastleFortress(kingdom, isPlayer, pulsePhase, spinPhase)
+        val buildPlots = ArenaMapLayout.buildPlots(map)
+        drawTerrainBackdrop(isPlayer, map, staticDecor, pulsePhase, spinPhase)
+        drawCobblestoneRoad(isPlayer, map, staticDecor)
+        drawSpawnGate(kingdom, isPlayer, map, pulsePhase, spinPhase, floatingTextPaint)
+        drawCastleFortress(kingdom, isPlayer, map, pulsePhase, spinPhase)
 
         // Draw range preview ring under towers so towers remain crisp on top
-        if (isInteractive && selectedPlotIndex != null && selectedPlotIndex in ArenaMapLayout.buildPlots.indices) {
-            val plot = ArenaMapLayout.buildPlots[selectedPlotIndex]
+        if (isInteractive && selectedPlotIndex != null && selectedPlotIndex in buildPlots.indices) {
+            val plot = buildPlots[selectedPlotIndex]
             val existing = kingdom.towers[selectedPlotIndex]
             val range = existing?.type?.rangeAt(existing.level)
                 ?: previewTowerType?.rangeAt(1)
@@ -386,12 +493,12 @@ fun BattleArenaCanvas(
         }
 
         // Draw all 8 build plots and any constructed towers
-        ArenaMapLayout.buildPlots.forEachIndexed { idx, plot ->
+        buildPlots.forEachIndexed { idx, plot ->
             val tower = kingdom.towers[idx]
             val isSelected = isInteractive && selectedPlotIndex == idx
             drawBuildPlotBase(plot, isPlayer, isInteractive, isSelected, tower == null, pulsePhase)
             if (tower != null) {
-                drawTower(plot, tower, isPlayer, pulsePhase)
+                drawTower(plot, tower, isPlayer, kingdom.isOvercharged, pulsePhase, spinPhase)
             } else if (isSelected && previewTowerType != null) {
                 // Translucent ghost preview of Lv.1 tower on the selected open plot
                 val c = toPx(plot)
@@ -408,7 +515,8 @@ fun BattleArenaCanvas(
                     pulsePhase = pulsePhase,
                     alpha = 0.55f,
                     drawTierPips = false,
-                    pipUnit = unit
+                    pipUnit = unit,
+                    orbitPhase = spinPhase
                 )
             }
         }
@@ -416,7 +524,7 @@ fun BattleArenaCanvas(
         // Draw active marching troops
         kingdom.troops.forEach { troop ->
             if (troop.progress >= -0.02f) {
-                drawTroop(troop, isPlayer, pulsePhase)
+                drawTroop(troop, isPlayer, map, kingdom.isSummonsFrenzied, pulsePhase, spinPhase)
             }
         }
 
@@ -427,7 +535,7 @@ fun BattleArenaCanvas(
 
         // Draw combat effects & floating text
         kingdom.effects.forEach { effect ->
-            drawVisualEffect(effect, floatingTextPaint)
+            drawVisualEffect(effect, isPlayer, floatingTextPaint)
         }
     }
 }
@@ -533,6 +641,163 @@ fun TroopVisualPreview(
     }
 }
 
+/**
+ * Crisp miniature dark-tabletop tactical map preview rendering the selected [BattleMap]'s
+ * path polyline, spawn/castle gate markers, subtle biome hint, and all 8 golden build-plot pips.
+ */
+@Composable
+fun BattleMapThumbnail(
+    map: BattleMap,
+    modifier: Modifier = Modifier,
+    isSelected: Boolean = false
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 2f || h <= 2f) return@Canvas
+        val unit = min(w, h)
+        val corner = CornerRadius(unit * 0.14f, unit * 0.14f)
+
+        val padX = w * 0.08f
+        val padY = h * 0.11f
+        val innerW = (w - padX * 2f).coerceAtLeast(1f)
+        val innerH = (h - padY * 2f).coerceAtLeast(1f)
+        fun mapPt(v: Vec2): Offset = Offset(padX + v.x * innerW, padY + v.y * innerH)
+
+        // 1. Dark tabletop tactical board surface tinted subtly by biome
+        val bgColors = when (map) {
+            BattleMap.KINGSROAD_CROSSING -> listOf(Color(0xFF152520), Color(0xFF0E1719))
+            BattleMap.TWIN_SWITCHBACK -> listOf(Color(0xFF12232B), Color(0xFF0D151F))
+            BattleMap.CITADEL_GAUNTLET -> listOf(Color(0xFF1D2434), Color(0xFF111622))
+        }
+        drawRoundRect(
+            brush = Brush.verticalGradient(colors = bgColors),
+            cornerRadius = corner
+        )
+
+        // 2. Subtle tactical parchment-slate gridlines
+        val gridColor = Color(0x14CBD5E1)
+        for (gx in 1..3) {
+            val x = w * (gx / 4f)
+            drawLine(gridColor, Offset(x, padY * 0.6f), Offset(x, h - padY * 0.6f), strokeWidth = 1f)
+        }
+        for (gy in 1..2) {
+            val y = h * (gy / 3f)
+            drawLine(gridColor, Offset(padX * 0.6f, y), Offset(w - padX * 0.6f, y), strokeWidth = 1f)
+        }
+
+        // 3. Miniature map-specific environmental silhouette
+        when (map) {
+            BattleMap.KINGSROAD_CROSSING -> {
+                drawOval(
+                    color = Color(0x164ADE80),
+                    topLeft = Offset(w * 0.02f, h * 0.56f),
+                    size = Size(w * 0.36f, h * 0.42f)
+                )
+                drawOval(
+                    color = Color(0x164ADE80),
+                    topLeft = Offset(w * 0.62f, h * 0.02f),
+                    size = Size(w * 0.36f, h * 0.36f)
+                )
+            }
+
+            BattleMap.TWIN_SWITCHBACK -> {
+                val brookPath = Path().apply {
+                    SwitchbackMainBrookPoints.forEachIndexed { idx, pt ->
+                        val p = mapPt(Vec2(pt.x.coerceIn(0f, 1f), pt.y.coerceIn(0f, 1f)))
+                        if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                    }
+                }
+                drawPath(
+                    path = brookPath,
+                    color = FrostCyan.copy(alpha = 0.28f),
+                    style = Stroke(width = (unit * 0.065f).coerceAtLeast(2.2f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            BattleMap.CITADEL_GAUNTLET -> {
+                val islandTopLeft = mapPt(Vec2(0.32f, 0.29f))
+                val islandBotRight = mapPt(Vec2(0.66f, 0.68f))
+                drawRoundRect(
+                    color = Color(0x2294A3B8),
+                    topLeft = islandTopLeft,
+                    size = Size(islandBotRight.x - islandTopLeft.x, islandBotRight.y - islandTopLeft.y),
+                    cornerRadius = CornerRadius(unit * 0.05f, unit * 0.05f)
+                )
+                drawRoundRect(
+                    color = Color(0x40CBD5E1),
+                    topLeft = islandTopLeft,
+                    size = Size(islandBotRight.x - islandTopLeft.x, islandBotRight.y - islandTopLeft.y),
+                    cornerRadius = CornerRadius(unit * 0.05f, unit * 0.05f),
+                    style = Stroke(width = 1.2f)
+                )
+            }
+        }
+
+        // 4. Road polyline (outer dark bevel + warm road ribbon + crisp inner trace)
+        val roadPath = Path().apply {
+            ArenaMapLayout.pathPoints(map).forEachIndexed { idx, pt ->
+                val p = mapPt(pt)
+                if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+            }
+        }
+        val roadStroke = (unit * 0.095f).coerceIn(3.5f, 8.5f)
+        drawPath(
+            path = roadPath,
+            color = Color(0xAA060912),
+            style = Stroke(width = roadStroke + 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = roadPath,
+            color = if (isSelected) Color(0xFFD9C396) else PlayerRoadFill.copy(alpha = 0.80f),
+            style = Stroke(width = roadStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = roadPath,
+            color = Color(0x45FFFBEB),
+            style = Stroke(width = (roadStroke * 0.34f).coerceAtLeast(1.1f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        // 5. All 8 golden build-plot pips
+        val pipR = (unit * 0.044f).coerceIn(2.2f, 4.4f)
+        ArenaMapLayout.buildPlots(map).forEach { plot ->
+            val p = mapPt(plot)
+            drawCircle(color = ModelInk, radius = pipR * 1.42f, center = p)
+            drawCircle(
+                color = if (isSelected) SovereignGoldBright else SovereignGold.copy(alpha = 0.88f),
+                radius = pipR,
+                center = p
+            )
+        }
+
+        // 6. Spawn portal marker (crimson) & Citadel keep marker (azure-gold)
+        val gateR = (unit * 0.062f).coerceIn(3.0f, 6.0f)
+        val spawnPos = mapPt(ArenaMapLayout.spawnGate(map))
+        drawCircle(color = CrimsonGlow.copy(alpha = 0.36f), radius = gateR * 1.65f, center = spawnPos)
+        drawCircle(color = ModelInk, radius = gateR * 1.25f, center = spawnPos)
+        drawCircle(color = CrimsonBanner, radius = gateR, center = spawnPos)
+        drawCircle(color = CrimsonGlow, radius = gateR * 0.45f, center = spawnPos)
+
+        val castlePos = mapPt(ArenaMapLayout.castleGate(map))
+        drawCircle(color = RoyalAzureGlow.copy(alpha = 0.36f), radius = gateR * 1.65f, center = castlePos)
+        drawCircle(color = ModelInk, radius = gateR * 1.25f, center = castlePos)
+        drawCircle(color = RoyalAzure, radius = gateR, center = castlePos)
+        drawCircle(
+            color = SovereignGoldBright,
+            radius = gateR,
+            center = castlePos,
+            style = Stroke(width = 1.4f)
+        )
+
+        // 7. Outer tactical map frame
+        drawRoundRect(
+            color = if (isSelected) SovereignGoldBright else Color(0xFF303C58),
+            cornerRadius = corner,
+            style = Stroke(width = if (isSelected) 2.2f else 1.2f)
+        )
+    }
+}
+
 private fun DrawScope.toPx(v: Vec2): Offset = Offset(v.x * size.width, v.y * size.height)
 
 private fun DrawScope.aspectCorrectAngle(normalizedAngle: Float): Float =
@@ -540,11 +805,108 @@ private fun DrawScope.aspectCorrectAngle(normalizedAngle: Float): Float =
 
 private fun DrawScope.drawTerrainBackdrop(
     isPlayer: Boolean,
+    map: BattleMap,
     decor: ArenaStaticDecor,
-    pulsePhase: Float
+    pulsePhase: Float,
+    spinPhase: Float
 ) {
     val unit = min(size.width, size.height)
 
+    when (map) {
+        BattleMap.KINGSROAD_CROSSING -> {
+            drawKingsroadTerrainBase(isPlayer, unit)
+            drawGroundScatterProps(isPlayer, decor, unit, pulsePhase, isCourtyard = false)
+            decor.landmarks.forEach { landmark ->
+                val c = toPx(landmark.pos)
+                val r = unit * 0.038f * landmark.scale
+                if (isPlayer) {
+                    drawEvergreenPine(c, r, landmark.rotationSeed)
+                } else {
+                    drawVolcanicCrag(c, r, landmark.variant, pulsePhase)
+                }
+            }
+        }
+
+        BattleMap.TWIN_SWITCHBACK -> {
+            drawSwitchbackCanyonBase(isPlayer, unit)
+            drawSwitchbackWaterways(isPlayer, unit, pulsePhase, spinPhase)
+            drawGroundScatterProps(isPlayer, decor, unit, pulsePhase, isCourtyard = false)
+            decor.landmarks.forEach { landmark ->
+                val c = toPx(landmark.pos)
+                val r = unit * 0.036f * landmark.scale
+                if (isPlayer) {
+                    drawEvergreenPine(c, r, landmark.rotationSeed)
+                } else {
+                    drawVolcanicCrag(c, r, landmark.variant, pulsePhase)
+                }
+            }
+        }
+
+        BattleMap.CITADEL_GAUNTLET -> {
+            drawCitadelCourtyardBase(isPlayer, unit)
+            drawGroundScatterProps(isPlayer, decor, unit, pulsePhase, isCourtyard = true)
+            decor.landmarks.forEach { landmark ->
+                val c = toPx(landmark.pos)
+                val r = unit * 0.030f * landmark.scale
+                drawCitadelStoneObelisk(c, r, isPlayer, pulsePhase)
+            }
+            drawCitadelPerimeterBattlements(isPlayer, unit)
+            CitadelBrazierPositions.forEachIndexed { idx, pos ->
+                drawCourtyardBrazier(
+                    center = toPx(pos),
+                    unit = unit,
+                    isPlayer = isPlayer,
+                    pulsePhase = pulsePhase,
+                    spinPhase = spinPhase,
+                    phaseOffset = idx * 0.27f
+                )
+            }
+        }
+    }
+
+    // Soft tabletop edge vignette framing the battlefield
+    val edgeDepthV = size.height * 0.095f
+    val edgeDepthH = size.width * 0.055f
+    val vigDark = Color(0x52050811)
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(vigDark, Color.Transparent),
+            startY = 0f,
+            endY = edgeDepthV
+        ),
+        topLeft = Offset.Zero,
+        size = Size(size.width, edgeDepthV)
+    )
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, vigDark),
+            startY = size.height - edgeDepthV,
+            endY = size.height
+        ),
+        topLeft = Offset(0f, size.height - edgeDepthV),
+        size = Size(size.width, edgeDepthV)
+    )
+    drawRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(vigDark, Color.Transparent),
+            startX = 0f,
+            endX = edgeDepthH
+        ),
+        topLeft = Offset.Zero,
+        size = Size(edgeDepthH, size.height)
+    )
+    drawRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(Color.Transparent, vigDark),
+            startX = size.width - edgeDepthH,
+            endX = size.width
+        ),
+        topLeft = Offset(size.width - edgeDepthH, 0f),
+        size = Size(edgeDepthH, size.height)
+    )
+}
+
+private fun DrawScope.drawKingsroadTerrainBase(isPlayer: Boolean, unit: Float) {
     // 1. Rich layered base terrain gradient
     val baseBrush = if (isPlayer) {
         Brush.verticalGradient(
@@ -622,12 +984,541 @@ private fun DrawScope.drawTerrainBackdrop(
         size = valleySize,
         style = Stroke(width = 1.2f)
     )
+}
 
-    // 3. Precomputed ground scatter details (mossy rocks/wildflowers vs. obsidian shards/ember cracks)
+private fun DrawScope.drawSwitchbackCanyonBase(isPlayer: Boolean, unit: Float) {
+    // Rich alpine canyon highland (Player) vs. volcanic magma gorge (Rival)
+    val baseBrush = if (isPlayer) {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFF336950), Color(0xFF234D3C), Color(0xFF17362A))
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFF3A243F), Color(0xFF2B1B33), Color(0xFF1C1124))
+        )
+    }
+    drawRect(brush = baseBrush)
+
+    // Atmospheric canyon wash (cool highland sunlight vs. glowing volcanic magma heat)
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = if (isPlayer) {
+                listOf(Color(0x2867E8F9), Color(0x146EE7B7), Color.Transparent)
+            } else {
+                listOf(Color(0x2EFF6B2C), Color(0x18DC2626), Color.Transparent)
+            },
+            center = Offset(size.width * 0.50f, size.height * 0.50f),
+            radius = max(size.width, size.height) * 0.72f
+        )
+    )
+
+    // Stepped canyon ridge contours flanking the western & eastern mesas
+    val mesaFill = if (isPlayer) Color(0x1D5EEAD4) else Color(0x1EF97316)
+    val ridgeStroke = if (isPlayer) Color(0x22BAE6FD) else Color(0x24FDBA74)
+
+    val westMesa = Offset(-size.width * 0.10f, size.height * 0.22f)
+    val westSize = Size(size.width * 0.34f, size.height * 0.58f)
+    drawOval(color = mesaFill, topLeft = westMesa, size = westSize)
+    for (ring in 0..2) {
+        val inset = ring * unit * 0.048f
+        val w = westSize.width - inset * 2f
+        val h = westSize.height - inset * 2f
+        if (w > 4f && h > 4f) {
+            drawOval(
+                color = ridgeStroke.copy(alpha = ridgeStroke.alpha * (1f - ring * 0.24f)),
+                topLeft = Offset(westMesa.x + inset, westMesa.y + inset),
+                size = Size(w, h),
+                style = Stroke(width = 1.4f)
+            )
+        }
+    }
+
+    val eastMesa = Offset(size.width * 0.74f, size.height * 0.16f)
+    val eastSize = Size(size.width * 0.36f, size.height * 0.64f)
+    drawOval(color = mesaFill, topLeft = eastMesa, size = eastSize)
+    for (ring in 0..2) {
+        val inset = ring * unit * 0.048f
+        val w = eastSize.width - inset * 2f
+        val h = eastSize.height - inset * 2f
+        if (w > 4f && h > 4f) {
+            drawOval(
+                color = ridgeStroke.copy(alpha = ridgeStroke.alpha * (1f - ring * 0.24f)),
+                topLeft = Offset(eastMesa.x + inset, eastMesa.y + inset),
+                size = Size(w, h),
+                style = Stroke(width = 1.4f)
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawSwitchbackWaterways(
+    isPlayer: Boolean,
+    unit: Float,
+    pulsePhase: Float,
+    spinPhase: Float
+) {
+    fun buildSmoothPath(points: List<Vec2>): Path = Path().apply {
+        if (points.isEmpty()) return@apply
+        val first = toPx(points.first())
+        moveTo(first.x, first.y)
+        if (points.size == 2) {
+            val end = toPx(points[1])
+            lineTo(end.x, end.y)
+            return@apply
+        }
+        for (i in 1 until points.size - 1) {
+            val cur = toPx(points[i])
+            val next = toPx(points[i + 1])
+            val mid = Offset((cur.x + next.x) * 0.5f, (cur.y + next.y) * 0.5f)
+            quadraticTo(cur.x, cur.y, mid.x, mid.y)
+        }
+        val last = toPx(points.last())
+        lineTo(last.x, last.y)
+    }
+
+    val mainBrook = buildSmoothPath(SwitchbackMainBrookPoints)
+    val swBrook = buildSmoothPath(SwitchbackSouthWestBrookPoints)
+    val neBrook = buildSmoothPath(SwitchbackNorthEastBrookPoints)
+
+    val bankShadowColor = if (isPlayer) Color(0x52081924) else Color(0x6612060A)
+    val bankRimColor = if (isPlayer) Color(0xFF4C686B) else Color(0xFF3A1D24)
+    val deepChannelColor = if (isPlayer) Color(0xFF0C4A6E) else Color(0xFF7F1D1D)
+    val midCurrentColor = if (isPlayer) Color(0xFF0284C7) else PyreFlame
+    val innerGlowColor = if (isPlayer) {
+        FrostCyan.copy(alpha = 0.68f + 0.22f * pulsePhase)
+    } else {
+        PyreEmberGlow.copy(alpha = 0.72f + 0.24f * pulsePhase)
+    }
+    val highlightDashColor = if (isPlayer) {
+        Color(0xFFE0F2FE).copy(alpha = 0.52f + 0.20f * pulsePhase)
+    } else {
+        Color(0xFFFEF08A).copy(alpha = 0.64f + 0.24f * pulsePhase)
+    }
+
+    val flowDashLen = (unit * 0.055f).coerceAtLeast(10f)
+    val flowGapLen = (unit * 0.065f).coerceAtLeast(12f)
+    val flowPhase = -spinPhase * (flowDashLen + flowGapLen) * 2f
+
+    fun strokeWaterway(path: Path, widthScale: Float) {
+        val baseW = unit * 0.056f * widthScale
+        // 1. Soft recessed canyon chasm shadow
+        drawPath(
+            path = path,
+            color = bankShadowColor,
+            style = Stroke(width = baseW * 1.62f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // 2. Pebbled shoreline / scorched volcanic bank rim
+        drawPath(
+            path = path,
+            color = bankRimColor,
+            style = Stroke(width = baseW * 1.32f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // 3. Deep azure channel / molten magma trench
+        drawPath(
+            path = path,
+            color = deepChannelColor,
+            style = Stroke(width = baseW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // 4. Mid vibrant azure stream / fiery magma body
+        drawPath(
+            path = path,
+            color = midCurrentColor,
+            style = Stroke(width = baseW * 0.72f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // 5. Glowing center current / molten vein
+        drawPath(
+            path = path,
+            color = innerGlowColor,
+            style = Stroke(width = baseW * 0.34f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // 6. Animated downstream current ripples / flowing lava sparks
+        drawPath(
+            path = path,
+            color = highlightDashColor,
+            style = Stroke(
+                width = (baseW * 0.16f).coerceAtLeast(1.4f),
+                cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(flowDashLen, flowGapLen), flowPhase)
+            )
+        )
+    }
+
+    strokeWaterway(swBrook, widthScale = 0.78f)
+    strokeWaterway(neBrook, widthScale = 0.72f)
+    strokeWaterway(mainBrook, widthScale = 1.0f)
+}
+
+private fun DrawScope.drawCitadelCourtyardBase(isPlayer: Boolean, unit: Float) {
+    // 1. Grand fortified stone courtyard base gradient
+    val baseBrush = if (isPlayer) {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFF3E4C61), Color(0xFF2D394C), Color(0xFF212B3B))
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFF382A47), Color(0xFF281E35), Color(0xFF1B1325))
+        )
+    }
+    drawRect(brush = baseBrush)
+
+    // Subtle sunlit courtyard bloom (Player) vs. dark twilight torch wash (Rival)
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = if (isPlayer) {
+                listOf(Color(0x22E2E8F0), Color(0x1094A3B8), Color.Transparent)
+            } else {
+                listOf(Color(0x20A855F7), Color(0x14EF4444), Color.Transparent)
+            },
+            center = Offset(size.width * 0.49f, size.height * 0.44f),
+            radius = max(size.width, size.height) * 0.68f
+        )
+    )
+
+    // 2. Staggered stone courtyard ashlar flagstone masonry grid
+    val rows = 10
+    val cols = 14
+    val tileH = size.height / rows.toFloat()
+    val tileW = size.width / cols.toFloat()
+    val mortarColor = if (isPlayer) Color(0x420F172A) else Color(0x5209060E)
+    val bevelColor = if (isPlayer) Color(0x18F8FAFC) else Color(0x14E9D5FF)
+    val shadeLight = if (isPlayer) Color(0x14CBD5E1) else Color(0x127C6899)
+    val shadeDark = if (isPlayer) Color(0x1A0F172A) else Color(0x2009060E)
+
+    for (r in 0 until rows) {
+        val y = r * tileH
+        val offsetX = if (r % 2 == 0) 0f else tileW * 0.5f
+        // Subtle weathered stone tone variations per flagstone block
+        for (c in -1..cols) {
+            val hash = ((r * 31 + c * 17) and 0x7)
+            if (hash == 1 || hash == 4 || hash == 6) {
+                val tx = c * tileW + offsetX
+                val tint = if (hash == 1) shadeLight else shadeDark
+                drawRect(
+                    color = tint,
+                    topLeft = Offset(tx + 1f, y + 1f),
+                    size = Size(tileW - 2f, tileH - 2f)
+                )
+            }
+            val vx = c * tileW + offsetX
+            if (vx > 0f && vx < size.width) {
+                drawLine(mortarColor, Offset(vx, y), Offset(vx, y + tileH), strokeWidth = 1.2f)
+                drawLine(bevelColor, Offset(vx + 1.2f, y + 1.5f), Offset(vx + 1.2f, y + tileH - 1.5f), strokeWidth = 0.9f)
+            }
+        }
+        if (r > 0) {
+            drawLine(mortarColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.3f)
+            drawLine(bevelColor, Offset(0f, y + 1.3f), Offset(size.width, y + 1.3f), strokeWidth = 0.9f)
+        }
+    }
+
+    // 3. Elevated fortified Central Citadel Island dais framing the inner choke bastion (Plots 0, 1, 2)
+    val daisLeft = size.width * 0.315f
+    val daisTop = size.height * 0.285f
+    val daisW = size.width * 0.35f
+    val daisH = size.height * 0.39f
+    val daisCorner = CornerRadius(unit * 0.036f, unit * 0.036f)
+    val daisShadow = Color(0x4E060912)
+    val daisFill = if (isPlayer) Color(0xFF3B4A60) else Color(0xFF332642)
+    val daisTrim = if (isPlayer) Color(0xFF64748B) else Color(0xFF56426E)
+    val inlayColor = if (isPlayer) SovereignGold.copy(alpha = 0.34f) else CrimsonGlow.copy(alpha = 0.30f)
+
+    drawRoundRect(
+        color = daisShadow,
+        topLeft = Offset(daisLeft + 2.5f, daisTop + 4f),
+        size = Size(daisW, daisH),
+        cornerRadius = daisCorner
+    )
+    drawRoundRect(
+        color = daisFill,
+        topLeft = Offset(daisLeft, daisTop),
+        size = Size(daisW, daisH),
+        cornerRadius = daisCorner
+    )
+    drawRoundRect(
+        color = daisTrim,
+        topLeft = Offset(daisLeft, daisTop),
+        size = Size(daisW, daisH),
+        cornerRadius = daisCorner,
+        style = Stroke(width = 2.6f)
+    )
+    val inset = unit * 0.020f
+    drawRoundRect(
+        color = inlayColor,
+        topLeft = Offset(daisLeft + inset, daisTop + inset),
+        size = Size((daisW - inset * 2f).coerceAtLeast(2f), (daisH - inset * 2f).coerceAtLeast(2f)),
+        cornerRadius = CornerRadius(unit * 0.024f, unit * 0.024f),
+        style = Stroke(width = 1.5f)
+    )
+
+    // Subtle carved citadel rose medallion etched into the central courtyard stone
+    val crestCenter = Offset(size.width * 0.49f, size.height * 0.475f)
+    val crestR = unit * 0.095f
+    drawCircle(
+        color = inlayColor.copy(alpha = 0.24f),
+        radius = crestR,
+        center = crestCenter,
+        style = Stroke(width = 1.6f)
+    )
+    drawStarPolygon(
+        center = crestCenter,
+        outerRadius = crestR * 0.84f,
+        innerRadius = crestR * 0.38f,
+        points = 8,
+        rotationRad = 0f,
+        color = inlayColor.copy(alpha = 0.18f),
+        strokeWidth = 1.2f
+    )
+}
+
+private fun DrawScope.drawCitadelPerimeterBattlements(isPlayer: Boolean, unit: Float) {
+    val wallThick = (unit * 0.032f).coerceIn(6f, 14f)
+    val wallBody = if (isPlayer) Color(0xFF4B5B73) else Color(0xFF3E3050)
+    val wallLight = if (isPlayer) Color(0xFF7B8CA6) else Color(0xFF614D7A)
+    val wallDark = if (isPlayer) Color(0xFF1E293B) else Color(0xFF1D1528)
+    val trimAccent = if (isPlayer) SovereignGold.copy(alpha = 0.42f) else CrimsonBanner.copy(alpha = 0.38f)
+
+    // Top and bottom stone rampart wall strips
+    for (isTop in listOf(true, false)) {
+        val y = if (isTop) 0f else size.height - wallThick
+        val shadowY = if (isTop) wallThick else size.height - wallThick - 4f
+        drawRect(Color(0x4A050811), Offset(0f, shadowY), Size(size.width, 4f))
+        drawRect(wallBody, Offset(0f, y), Size(size.width, wallThick))
+        drawLine(
+            color = wallLight,
+            start = Offset(0f, if (isTop) y + wallThick * 0.22f else y + 1.5f),
+            end = Offset(size.width, if (isTop) y + wallThick * 0.22f else y + 1.5f),
+            strokeWidth = 1.6f
+        )
+        drawLine(
+            color = ModelInk,
+            start = Offset(0f, if (isTop) wallThick else y),
+            end = Offset(size.width, if (isTop) wallThick else y),
+            strokeWidth = 1.8f
+        )
+
+        // Crenellated stone merlon teeth rhythmically spaced along the parapet
+        val merlonCount = 12
+        val step = size.width / merlonCount.toFloat()
+        val merlonW = step * 0.46f
+        val merlonH = wallThick * 0.56f
+        for (i in 0 until merlonCount) {
+            val mx = i * step + (step - merlonW) * 0.5f
+            val my = if (isTop) wallThick - merlonH * 0.35f else y - merlonH * 0.65f
+            drawRoundRect(
+                color = wallDark,
+                topLeft = Offset(mx + 1f, my + 1.5f),
+                size = Size(merlonW, merlonH),
+                cornerRadius = CornerRadius(2f, 2f)
+            )
+            drawRoundRect(
+                color = wallLight,
+                topLeft = Offset(mx, my),
+                size = Size(merlonW, merlonH),
+                cornerRadius = CornerRadius(2f, 2f)
+            )
+            drawRoundRect(
+                color = ModelInk,
+                topLeft = Offset(mx, my),
+                size = Size(merlonW, merlonH),
+                cornerRadius = CornerRadius(2f, 2f),
+                style = Stroke(width = 1.3f)
+            )
+        }
+    }
+
+    // Left and right flanking wall segments (leaving clean embrasures at Spawn & Castle gates y ~ 0.60)
+    val gateOpenTop = size.height * 0.46f
+    val gateOpenBottom = size.height * 0.74f
+    for (isLeft in listOf(true, false)) {
+        val x = if (isLeft) 0f else size.width - wallThick
+        val innerEdgeX = if (isLeft) wallThick else x
+        // Upper flank wall
+        drawRect(wallBody, Offset(x, wallThick), Size(wallThick, (gateOpenTop - wallThick).coerceAtLeast(0f)))
+        drawLine(ModelInk, Offset(innerEdgeX, wallThick), Offset(innerEdgeX, gateOpenTop), strokeWidth = 1.8f)
+        // Lower flank wall
+        val lowerH = (size.height - wallThick - gateOpenBottom).coerceAtLeast(0f)
+        drawRect(wallBody, Offset(x, gateOpenBottom), Size(wallThick, lowerH))
+        drawLine(ModelInk, Offset(innerEdgeX, gateOpenBottom), Offset(innerEdgeX, size.height - wallThick), strokeWidth = 1.8f)
+    }
+
+    // Corner fortified stone bastion blocks with gilded/crimson crest pips
+    val cornerSize = wallThick * 1.48f
+    val corners = listOf(
+        Offset(0f, 0f),
+        Offset(size.width - cornerSize, 0f),
+        Offset(0f, size.height - cornerSize),
+        Offset(size.width - cornerSize, size.height - cornerSize)
+    )
+    corners.forEach { tl ->
+        drawRect(wallLight, tl, Size(cornerSize, cornerSize))
+        drawRect(ModelInk, tl, Size(cornerSize, cornerSize), style = Stroke(width = 1.8f))
+        drawCircle(
+            color = trimAccent,
+            radius = cornerSize * 0.22f,
+            center = Offset(tl.x + cornerSize * 0.5f, tl.y + cornerSize * 0.5f)
+        )
+    }
+}
+
+private fun DrawScope.drawCitadelStoneObelisk(
+    center: Offset,
+    r: Float,
+    isPlayer: Boolean,
+    pulsePhase: Float
+) {
+    val stoneLight = if (isPlayer) Color(0xFF94A3B8) else Color(0xFF5D4D73)
+    val stoneMid = if (isPlayer) Color(0xFF64748B) else Color(0xFF423454)
+    val stoneDark = if (isPlayer) Color(0xFF334155) else Color(0xFF241B30)
+    val accent = if (isPlayer) RoyalAzureGlow else CrimsonGlow
+
+    // Ground drop shadow
+    drawRegularPolygon(
+        center = center + Offset(r * 0.22f, r * 0.28f),
+        radius = r * 1.04f,
+        sides = 4,
+        rotationRad = (PI / 4.0).toFloat(),
+        color = Color(0x52060912)
+    )
+    // Stepped stone pedestal base
+    drawRegularPolygon(center, r * 1.00f, 4, (PI / 4.0).toFloat(), stoneDark)
+    drawRegularPolygon(center, r * 1.00f, 4, (PI / 4.0).toFloat(), ModelInk, strokeWidth = 1.6f)
+    drawRegularPolygon(center - Offset(r * 0.04f, r * 0.04f), r * 0.68f, 4, (PI / 4.0).toFloat(), stoneMid)
+    drawRegularPolygon(center - Offset(r * 0.06f, r * 0.06f), r * 0.44f, 4, (PI / 4.0).toFloat(), stoneLight)
+    drawRegularPolygon(center - Offset(r * 0.04f, r * 0.04f), r * 0.68f, 4, (PI / 4.0).toFloat(), ModelInk, strokeWidth = 1.2f)
+    // Glowing crest inlay pip
+    drawCircle(
+        color = accent.copy(alpha = 0.55f + 0.35f * pulsePhase),
+        radius = r * 0.20f,
+        center = center - Offset(r * 0.05f, r * 0.05f)
+    )
+}
+
+private fun DrawScope.drawCourtyardBrazier(
+    center: Offset,
+    unit: Float,
+    isPlayer: Boolean,
+    pulsePhase: Float,
+    spinPhase: Float,
+    phaseOffset: Float
+) {
+    val r = unit * 0.030f
+    val flicker = 0.78f + 0.22f * sin((pulsePhase + phaseOffset) * PI.toFloat() * 2f)
+    val glowOuter = if (isPlayer) SovereignGoldBright else PyreFlame
+    val glowMid = if (isPlayer) BombardEmber else CrimsonGlow
+
+    // 1. Warm firelight halo spilling onto the surrounding courtyard flagstones
+    val haloR = r * (3.1f + 0.45f * flicker)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                glowOuter.copy(alpha = 0.36f * flicker),
+                glowMid.copy(alpha = 0.16f * flicker),
+                Color.Transparent
+            ),
+            center = center,
+            radius = haloR
+        ),
+        radius = haloR,
+        center = center
+    )
+
+    // 2. Ground shadow & octagonal stone plinth
+    drawCircle(color = Color(0x5A050811), radius = r * 1.18f, center = center + Offset(r * 0.18f, r * 0.24f))
+    drawRegularPolygon(center, r * 1.12f, 8, (PI / 8.0).toFloat(), Color(0xFF475569))
+    drawRegularPolygon(center, r * 1.12f, 8, (PI / 8.0).toFloat(), ModelInk, strokeWidth = 1.5f)
+
+    // 3. Forged iron cauldron bowl with glowing ember bed
+    drawCircle(color = Color(0xFF1E293B), radius = r * 0.84f, center = center)
+    drawCircle(color = ModelInk, radius = r * 0.84f, center = center, style = Stroke(width = 1.4f))
+    drawCircle(color = PyreFlame.copy(alpha = 0.90f), radius = r * 0.62f, center = center)
+
+    // 4. Flickering animated multi-layer torch flame
+    val sway = sin((spinPhase + phaseOffset) * PI.toFloat() * 2f) * r * 0.20f
+    val flameH = r * (1.28f + 0.25f * flicker)
+    val outerFlame = Path().apply {
+        moveTo(center.x - r * 0.48f, center.y + r * 0.14f)
+        quadraticTo(center.x - r * 0.56f, center.y - r * 0.45f, center.x + sway, center.y - flameH)
+        quadraticTo(center.x + r * 0.56f, center.y - r * 0.45f, center.x + r * 0.48f, center.y + r * 0.14f)
+        close()
+    }
+    val innerFlame = Path().apply {
+        moveTo(center.x - r * 0.26f, center.y + r * 0.08f)
+        quadraticTo(center.x - r * 0.28f, center.y - r * 0.30f, center.x + sway * 0.7f, center.y - flameH * 0.68f)
+        quadraticTo(center.x + r * 0.28f, center.y - r * 0.30f, center.x + r * 0.26f, center.y + r * 0.08f)
+        close()
+    }
+    drawPath(outerFlame, color = PyreFlame)
+    drawPath(innerFlame, color = PyreEmberGlow)
+    drawCircle(color = Color(0xFFFEF08A), radius = r * 0.22f * flicker, center = center - Offset(0f, r * 0.14f))
+
+    // 5. Tiny rising ember spark
+    val sparkCycle = (spinPhase * 1.5f + phaseOffset) % 1f
+    val sparkPos = Offset(
+        x = center.x + sin(sparkCycle * 6.28f + phaseOffset) * r * 0.42f,
+        y = center.y - r * 0.45f - sparkCycle * r * 1.55f
+    )
+    drawCircle(
+        color = PyreEmberGlow.copy(alpha = (1f - sparkCycle) * 0.90f),
+        radius = (r * 0.16f * (1f - sparkCycle * 0.5f)).coerceAtLeast(1.0f),
+        center = sparkPos
+    )
+}
+
+private fun DrawScope.drawGroundScatterProps(
+    isPlayer: Boolean,
+    decor: ArenaStaticDecor,
+    unit: Float,
+    pulsePhase: Float,
+    isCourtyard: Boolean
+) {
     decor.scatterProps.forEach { prop ->
         val p = toPx(prop.pos)
         val s = unit * 0.022f * prop.scale
-        if (isPlayer) {
+        if (isCourtyard) {
+            // Subtle architectural courtyard stone details (carved paving tiles, weathered mortar cracks, gilded/obsidian studs)
+            when (prop.kind) {
+                0 -> {
+                    val stoneTone = if (isPlayer) Color(0xFF64748B) else Color(0xFF47375C)
+                    drawRoundRect(
+                        color = stoneTone.copy(alpha = 0.55f),
+                        topLeft = Offset(p.x - s * 0.75f, p.y - s * 0.48f),
+                        size = Size(s * 1.50f, s * 0.96f),
+                        cornerRadius = CornerRadius(2f, 2f)
+                    )
+                    drawRoundRect(
+                        color = ModelInk.copy(alpha = 0.40f),
+                        topLeft = Offset(p.x - s * 0.75f, p.y - s * 0.48f),
+                        size = Size(s * 1.50f, s * 0.96f),
+                        cornerRadius = CornerRadius(2f, 2f),
+                        style = Stroke(width = 1.0f)
+                    )
+                }
+
+                1 -> {
+                    val crack = Path().apply {
+                        moveTo(p.x - s * 0.85f, p.y - s * 0.15f)
+                        lineTo(p.x - s * 0.15f, p.y + s * 0.22f)
+                        lineTo(p.x + s * 0.75f, p.y - s * 0.18f)
+                    }
+                    drawPath(
+                        path = crack,
+                        color = Color(0x660A0E17),
+                        style = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+
+                else -> {
+                    val accent = if (isPlayer) SovereignGold else CrimsonGlow
+                    drawRegularPolygon(
+                        center = p,
+                        radius = s * 0.42f,
+                        sides = 4,
+                        rotationRad = 0f,
+                        color = accent.copy(alpha = 0.25f + 0.14f * pulsePhase)
+                    )
+                }
+            }
+        } else if (isPlayer) {
             when (prop.kind) {
                 0 -> {
                     // Mossy meadow stone with shadow, stone highlight, and moss cap
@@ -749,58 +1640,6 @@ private fun DrawScope.drawTerrainBackdrop(
             }
         }
     }
-
-    // 4. Hero scenic landmarks: multi-tiered evergreen pines (Player) vs. faceted dark crags (Rival)
-    decor.landmarks.forEach { landmark ->
-        val c = toPx(landmark.pos)
-        val r = unit * 0.038f * landmark.scale
-        if (isPlayer) {
-            drawEvergreenPine(c, r, landmark.rotationSeed)
-        } else {
-            drawVolcanicCrag(c, r, landmark.variant, pulsePhase)
-        }
-    }
-
-    // 5. Soft tabletop edge vignette framing the battlefield
-    val edgeDepthV = size.height * 0.095f
-    val edgeDepthH = size.width * 0.055f
-    val vigDark = Color(0x52050811)
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(vigDark, Color.Transparent),
-            startY = 0f,
-            endY = edgeDepthV
-        ),
-        topLeft = Offset.Zero,
-        size = Size(size.width, edgeDepthV)
-    )
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, vigDark),
-            startY = size.height - edgeDepthV,
-            endY = size.height
-        ),
-        topLeft = Offset(0f, size.height - edgeDepthV),
-        size = Size(size.width, edgeDepthV)
-    )
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(vigDark, Color.Transparent),
-            startX = 0f,
-            endX = edgeDepthH
-        ),
-        topLeft = Offset.Zero,
-        size = Size(edgeDepthH, size.height)
-    )
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(Color.Transparent, vigDark),
-            startX = size.width - edgeDepthH,
-            endX = size.width
-        ),
-        topLeft = Offset(size.width - edgeDepthH, 0f),
-        size = Size(edgeDepthH, size.height)
-    )
 }
 
 private fun DrawScope.drawEvergreenPine(center: Offset, r: Float, rotSeed: Float) {
@@ -923,9 +1762,13 @@ private fun DrawScope.drawVolcanicCrag(center: Offset, r: Float, variant: Int, p
     drawPath(subCrag, color = ModelInk, style = Stroke(width = 1.3f, join = StrokeJoin.Round))
 }
 
-private fun DrawScope.drawCobblestoneRoad(isPlayer: Boolean, decor: ArenaStaticDecor) {
+private fun DrawScope.drawCobblestoneRoad(
+    isPlayer: Boolean,
+    map: BattleMap,
+    decor: ArenaStaticDecor
+) {
     val roadPath = Path().apply {
-        ArenaMapLayout.pathPoints.forEachIndexed { index, pt ->
+        ArenaMapLayout.pathPoints(map).forEachIndexed { index, pt ->
             val p = toPx(pt)
             if (index == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
         }
@@ -990,7 +1833,7 @@ private fun DrawScope.drawCobblestoneRoad(isPlayer: Boolean, decor: ArenaStaticD
         )
     )
 
-    // 5. Precomputed procedural cobblestone paving stones oriented smoothly along the S-curve
+    // 5. Precomputed procedural cobblestone paving stones oriented smoothly along the road
     val cobbleLight = if (isPlayer) Color(0xFFDFCEAA) else Color(0xFFA696AE)
     val cobbleMid = if (isPlayer) Color(0xFFCBB68E) else Color(0xFF8C7C95)
     val cobbleDark = if (isPlayer) Color(0xFFA8936C) else Color(0xFF6B5C74)
@@ -1044,6 +1887,13 @@ private fun DrawScope.drawCobblestoneRoad(isPlayer: Boolean, decor: ArenaStaticD
         }
     }
 
+    // 5.5 Map-distinct bridge deck & choke parapet accents
+    when (map) {
+        BattleMap.KINGSROAD_CROSSING -> Unit
+        BattleMap.TWIN_SWITCHBACK -> drawSwitchbackTimberBridges(isPlayer, unit, roadWidth)
+        BattleMap.CITADEL_GAUNTLET -> drawCitadelBridgeChokeParapets(isPlayer, unit, roadWidth)
+    }
+
     // 6. Subtle inlaid directional travel chevrons guiding eye along path
     val chevronShadow = Color(0x45120E14)
     val chevronColor = if (isPlayer) Color(0x5AFFFBEB) else Color(0x4CECE2F5)
@@ -1076,14 +1926,164 @@ private fun DrawScope.drawCobblestoneRoad(isPlayer: Boolean, decor: ArenaStaticD
     }
 }
 
+private fun DrawScope.drawSwitchbackTimberBridges(
+    isPlayer: Boolean,
+    unit: Float,
+    roadWidth: Float
+) {
+    val bridgeLen = unit * 0.135f
+    val deckH = roadWidth * 1.12f
+    val plankBase = if (isPlayer) Color(0xFF7C4A22) else Color(0xFF4F2E28)
+    val plankLight = if (isPlayer) Color(0xFF9F6332) else Color(0xFF6B3E34)
+    val plankDark = if (isPlayer) Color(0xFF4D2B12) else Color(0xFF321B18)
+    val ironRail = if (isPlayer) Color(0xFF334155) else Color(0xFF27272A)
+    val ironHi = if (isPlayer) Color(0xFF94A3B8) else Color(0xFF71717A)
+    val studGold = if (isPlayer) SovereignGold else PyreEmberGlow
+
+    SwitchbackBridgeCenters.forEach { bridgeCenter ->
+        val c = toPx(bridgeCenter)
+        val left = c.x - bridgeLen * 0.5f
+        val top = c.y - deckH * 0.5f
+        val corner = CornerRadius(4f, 4f)
+
+        // Drop shadow over canyon brook / magma chasm
+        drawRoundRect(
+            color = Color(0x66050811),
+            topLeft = Offset(left + 2f, top + 4f),
+            size = Size(bridgeLen, deckH),
+            cornerRadius = corner
+        )
+        // Warm timber bridge deck body
+        drawRoundRect(
+            color = plankBase,
+            topLeft = Offset(left, top),
+            size = Size(bridgeLen, deckH),
+            cornerRadius = corner
+        )
+
+        // Transverse oak/ironwood planks
+        val plankCount = 7
+        val plankW = bridgeLen / plankCount.toFloat()
+        for (i in 0 until plankCount) {
+            val px = left + i * plankW
+            val plankTint = if (i % 2 == 0) plankLight else plankBase
+            drawRect(
+                color = plankTint,
+                topLeft = Offset(px + 1.2f, top + deckH * 0.10f),
+                size = Size((plankW - 2.4f).coerceAtLeast(1f), deckH * 0.80f)
+            )
+            if (i > 0) {
+                drawLine(
+                    color = plankDark,
+                    start = Offset(px, top + 2f),
+                    end = Offset(px, top + deckH - 2f),
+                    strokeWidth = 1.5f
+                )
+            }
+        }
+
+        // Crisp dark bridge perimeter outline
+        drawRoundRect(
+            color = ModelInk,
+            topLeft = Offset(left, top),
+            size = Size(bridgeLen, deckH),
+            cornerRadius = corner,
+            style = Stroke(width = 1.9f)
+        )
+
+        // Twin forged iron bridge side rails & corner anchor posts
+        val railH = (deckH * 0.14f).coerceAtLeast(3.5f)
+        for (railY in listOf(top - railH * 0.25f, top + deckH - railH * 0.75f)) {
+            drawRoundRect(
+                color = ironRail,
+                topLeft = Offset(left - 2f, railY),
+                size = Size(bridgeLen + 4f, railH),
+                cornerRadius = CornerRadius(2.5f, 2.5f)
+            )
+            drawLine(
+                color = ironHi.copy(alpha = 0.72f),
+                start = Offset(left, railY + railH * 0.32f),
+                end = Offset(left + bridgeLen, railY + railH * 0.32f),
+                strokeWidth = 1.2f
+            )
+            drawRoundRect(
+                color = ModelInk,
+                topLeft = Offset(left - 2f, railY),
+                size = Size(bridgeLen + 4f, railH),
+                cornerRadius = CornerRadius(2.5f, 2.5f),
+                style = Stroke(width = 1.3f)
+            )
+            for (postX in listOf(left + 2f, c.x, left + bridgeLen - 2f)) {
+                val postC = Offset(postX, railY + railH * 0.5f)
+                drawCircle(color = ModelInk, radius = railH * 0.76f, center = postC)
+                drawCircle(color = studGold, radius = railH * 0.44f, center = postC)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawCitadelBridgeChokeParapets(
+    isPlayer: Boolean,
+    unit: Float,
+    roadWidth: Float
+) {
+    // Reinforced fortified stone parapet walls along the elevated central upper bridge choke
+    val startPx = toPx(Vec2(0.35f, 0.22f))
+    val endPx = toPx(Vec2(0.63f, 0.22f))
+    val span = (endPx.x - startPx.x).coerceAtLeast(10f)
+    val parapetH = (unit * 0.022f).coerceIn(4.5f, 9f)
+    val offsetY = roadWidth * 0.56f
+    val stoneBody = if (isPlayer) Color(0xFF64748B) else Color(0xFF4B3B61)
+    val stoneCap = if (isPlayer) Color(0xFFCBD5E1) else Color(0xFF786394)
+    val trimPip = if (isPlayer) SovereignGold else CrimsonGlow
+
+    for (sideSign in listOf(-1f, 1f)) {
+        val ry = startPx.y + sideSign * offsetY - parapetH * 0.5f
+        drawRoundRect(
+            color = Color(0x52050811),
+            topLeft = Offset(startPx.x, ry + 2.5f),
+            size = Size(span, parapetH),
+            cornerRadius = CornerRadius(2.5f, 2.5f)
+        )
+        drawRoundRect(
+            color = stoneBody,
+            topLeft = Offset(startPx.x, ry),
+            size = Size(span, parapetH),
+            cornerRadius = CornerRadius(2.5f, 2.5f)
+        )
+        drawLine(
+            color = stoneCap.copy(alpha = 0.75f),
+            start = Offset(startPx.x + 2f, ry + parapetH * 0.3f),
+            end = Offset(endPx.x - 2f, ry + parapetH * 0.3f),
+            strokeWidth = 1.2f
+        )
+        drawRoundRect(
+            color = ModelInk,
+            topLeft = Offset(startPx.x, ry),
+            size = Size(span, parapetH),
+            cornerRadius = CornerRadius(2.5f, 2.5f),
+            style = Stroke(width = 1.4f)
+        )
+        // Carved stone piers along bridge parapet
+        for (k in 0..3) {
+            val px = startPx.x + span * (k / 3f)
+            val pierC = Offset(px, ry + parapetH * 0.5f)
+            drawCircle(color = ModelInk, radius = parapetH * 0.68f, center = pierC)
+            drawCircle(color = stoneCap, radius = parapetH * 0.46f, center = pierC)
+            drawCircle(color = trimPip, radius = parapetH * 0.22f, center = pierC)
+        }
+    }
+}
+
 private fun DrawScope.drawSpawnGate(
     kingdom: KingdomState,
     isPlayer: Boolean,
+    map: BattleMap,
     pulsePhase: Float,
     spinPhase: Float,
     textPaint: Paint
 ) {
-    val center = toPx(ArenaMapLayout.spawnGate)
+    val center = toPx(ArenaMapLayout.spawnGate(map))
     val unit = min(size.width, size.height)
     // Troops entering Player's lane are Rival's Crimson troops; troops entering Rival's lane are Player's Azure troops
     val portalColor = if (isPlayer) CrimsonBanner else RoyalAzure
@@ -1336,10 +2336,11 @@ private fun DrawScope.drawSpawnGate(
 private fun DrawScope.drawCastleFortress(
     kingdom: KingdomState,
     isPlayer: Boolean,
+    map: BattleMap,
     pulsePhase: Float,
     spinPhase: Float
 ) {
-    val rawCenter = toPx(ArenaMapLayout.castleGate)
+    val rawCenter = toPx(ArenaMapLayout.castleGate(map))
     val unit = min(size.width, size.height)
     // Keep the full multi-tower silhouette comfortably inside edges and clear of Plot 7
     val castleW = unit * 0.168f
@@ -1988,7 +2989,9 @@ private fun DrawScope.drawTower(
     plot: Vec2,
     tower: TowerEntity,
     isPlayer: Boolean,
-    pulsePhase: Float
+    isOvercharged: Boolean,
+    pulsePhase: Float,
+    spinPhase: Float
 ) {
     val c = toPx(plot)
     val unit = min(size.width, size.height)
@@ -1997,6 +3000,9 @@ private fun DrawScope.drawTower(
         2 -> 0.062f
         3 -> 0.068f
         else -> 0.074f
+    }
+    if (isOvercharged) {
+        drawOverchargeTowerHalo(center = c, radius = r, pulsePhase = pulsePhase, spinPhase = spinPhase)
     }
     drawTowerBody(
         center = c,
@@ -2010,8 +3016,100 @@ private fun DrawScope.drawTower(
         pulsePhase = pulsePhase,
         alpha = 1f,
         drawTierPips = true,
-        pipUnit = unit
+        pipUnit = unit,
+        orbitPhase = spinPhase
     )
+    if (isOvercharged) {
+        drawOverchargeSparkArcs(center = c, radius = r, pulsePhase = pulsePhase, spinPhase = spinPhase)
+    }
+}
+
+private fun DrawScope.drawOverchargeTowerHalo(
+    center: Offset,
+    radius: Float,
+    pulsePhase: Float,
+    spinPhase: Float
+) {
+    val haloR = radius * (1.58f + 0.10f * pulsePhase)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFEF08A).copy(alpha = 0.36f + 0.14f * pulsePhase),
+                SovereignGoldBright.copy(alpha = 0.22f + 0.10f * pulsePhase),
+                Color.Transparent
+            ),
+            center = center,
+            radius = haloR
+        ),
+        radius = haloR,
+        center = center
+    )
+    val speedRingR = radius * (1.36f + 0.05f * pulsePhase)
+    drawCircle(
+        color = SovereignGoldBright.copy(alpha = 0.72f + 0.24f * pulsePhase),
+        radius = speedRingR,
+        center = center,
+        style = Stroke(
+            width = (radius * 0.11f).coerceAtLeast(1.8f),
+            pathEffect = PathEffect.dashPathEffect(
+                floatArrayOf(radius * 0.55f, radius * 0.35f),
+                phase = -spinPhase * radius * 6.28f
+            )
+        )
+    )
+}
+
+private fun DrawScope.drawOverchargeSparkArcs(
+    center: Offset,
+    radius: Float,
+    pulsePhase: Float,
+    spinPhase: Float
+) {
+    val orbitR = radius * 1.40f
+    val baseRad = spinPhase * (PI * 4.0).toFloat()
+    val strokeOuter = (radius * 0.13f).coerceAtLeast(2.2f)
+    val strokeCore = (radius * 0.065f).coerceAtLeast(1.1f)
+    val crackleAlpha = 0.78f + 0.22f * pulsePhase
+
+    for (k in 0 until 3) {
+        val a0 = baseRad + k * (2.0 * PI / 3.0).toFloat()
+        val a1 = a0 + 0.34f
+        val a2 = a0 + 0.68f
+        val a3 = a0 + 1.02f
+        val jig1 = if (k % 2 == 0) 1.16f else 0.88f
+        val jig2 = if (k % 2 == 0) 0.90f else 1.15f
+        val p0 = Offset(center.x + cos(a0) * orbitR, center.y + sin(a0) * orbitR)
+        val p1 = Offset(center.x + cos(a1) * orbitR * jig1, center.y + sin(a1) * orbitR * jig1)
+        val p2 = Offset(center.x + cos(a2) * orbitR * jig2, center.y + sin(a2) * orbitR * jig2)
+        val p3 = Offset(center.x + cos(a3) * orbitR, center.y + sin(a3) * orbitR)
+        val arcPath = Path().apply {
+            moveTo(p0.x, p0.y)
+            lineTo(p1.x, p1.y)
+            lineTo(p2.x, p2.y)
+            lineTo(p3.x, p3.y)
+        }
+        drawPath(
+            path = arcPath,
+            color = SovereignGoldBright.copy(alpha = crackleAlpha * 0.85f),
+            style = Stroke(width = strokeOuter, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = arcPath,
+            color = Color(0xFFFFFBEB).copy(alpha = crackleAlpha),
+            style = Stroke(width = strokeCore, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Bright orbiting electric spark node at arc lead tip
+        drawCircle(
+            color = SovereignGoldBright.copy(alpha = crackleAlpha),
+            radius = (radius * 0.14f).coerceAtLeast(2.0f),
+            center = p3
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = crackleAlpha),
+            radius = (radius * 0.075f).coerceAtLeast(1.1f),
+            center = p3
+        )
+    }
 }
 
 private fun DrawScope.drawRegularPolygon(
@@ -2077,7 +3175,8 @@ private fun DrawScope.drawTowerBody(
     pulsePhase: Float,
     alpha: Float,
     drawTierPips: Boolean,
-    pipUnit: Float
+    pipUnit: Float,
+    orbitPhase: Float = pulsePhase
 ) {
     val c = center
     val r = radius
@@ -2085,6 +3184,7 @@ private fun DrawScope.drawTowerBody(
     val accent = type.accentColor()
     val factionColor = if (isPlayer) RoyalAzure else CrimsonBanner
     val phaseRad = pulsePhase * (Math.PI * 2.0).toFloat()
+    val orbitRad = orbitPhase * (Math.PI * 2.0).toFloat()
     val inkColor = ModelInk.copy(alpha = 0.90f * alpha)
     val outlineStroke = (r * 0.085f).coerceAtLeast(1.4f)
 
@@ -2807,6 +3907,337 @@ private fun DrawScope.drawTowerBody(
                 }
             }
         }
+
+        TowerType.PYRE -> {
+            val flicker = 0.85f + 0.15f * sin(phaseRad)
+            when (tier) {
+                1 -> {
+                    // Lv.1 Ember Brazier: Ribbed dark bronze fire bowl filled with glowing ember coals + crackling flame core
+                    drawCircle(color = Color(0xFF4A2511).copy(alpha = alpha), radius = r * 0.78f, center = c)
+                    drawCircle(
+                        color = Color(0xFFB45309).copy(alpha = alpha),
+                        radius = r * 0.78f,
+                        center = c,
+                        style = Stroke(width = (r * 0.13f).coerceAtLeast(1.8f))
+                    )
+                    drawCircle(color = inkColor, radius = r * 0.82f, center = c, style = Stroke(width = outlineStroke * 0.85f))
+
+                    // 6 cast-bronze radial bowl ribs around the brazier rim
+                    for (k in 0 until 6) {
+                        val a = (k * PI / 3.0).toFloat()
+                        val innerPt = c + Offset(cos(a) * r * 0.44f, sin(a) * r * 0.44f)
+                        val outerPt = c + Offset(cos(a) * r * 0.78f, sin(a) * r * 0.78f)
+                        drawLine(inkColor, innerPt, outerPt, strokeWidth = (r * 0.15f).coerceAtLeast(2.0f), cap = StrokeCap.Round)
+                        drawLine(Color(0xFFD97706).copy(alpha = alpha), innerPt, outerPt, strokeWidth = (r * 0.085f).coerceAtLeast(1.2f), cap = StrokeCap.Round)
+                    }
+
+                    // Glowing ember coal basin inside bowl
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                PyreEmberGlow.copy(alpha = 0.95f * alpha),
+                                PyreFlame.copy(alpha = 0.90f * alpha),
+                                Color(0xFF6B1D0C).copy(alpha = alpha)
+                            ),
+                            center = c,
+                            radius = r * 0.62f
+                        ),
+                        radius = r * 0.60f,
+                        center = c
+                    )
+                    // Scattered glowing ember coals
+                    for (k in 0 until 5) {
+                        val a = (k * 2.0 * PI / 5.0 + 0.3).toFloat()
+                        val coalPos = c + Offset(cos(a) * r * 0.34f, sin(a) * r * 0.34f)
+                        drawCircle(color = Color(0xFF3A0F06).copy(alpha = alpha), radius = r * 0.14f, center = coalPos)
+                        drawCircle(color = PyreFlame.copy(alpha = 0.92f * alpha), radius = r * 0.095f, center = coalPos)
+                    }
+
+                    // Crackling central flame core
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * (0.44f * flicker),
+                        innerRadius = r * 0.20f,
+                        points = 5,
+                        rotationRad = phaseRad * 0.25f,
+                        color = PyreFlame.copy(alpha = alpha)
+                    )
+                    drawCircle(color = PyreEmberGlow.copy(alpha = alpha), radius = r * (0.24f * flicker), center = c)
+                    drawCircle(color = Color(0xFFFFFBEB).copy(alpha = 0.94f * alpha), radius = r * 0.12f, center = c)
+                }
+
+                2 -> {
+                    // Lv.2 Alchemist Furnace: Iron-banded cylindrical kiln with twin glowing side bellows/vents + rising orange-gold flame plume
+                    val dx = cos(pixelAimAngle)
+                    val dy = sin(pixelAimAngle)
+                    val px = -dy
+                    val py = dx
+
+                    // Twin glowing side bellows / exhaust vents flanking the furnace
+                    for (sideSign in listOf(-1f, 1f)) {
+                        val ventBase = c + Offset(px * r * 0.62f * sideSign, py * r * 0.62f * sideSign)
+                        val ventTip = c + Offset(px * r * 0.92f * sideSign, py * r * 0.92f * sideSign)
+                        // Fiery vent exhaust glow
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    PyreEmberGlow.copy(alpha = 0.72f * flicker * alpha),
+                                    PyreFlame.copy(alpha = 0.32f * alpha),
+                                    Color.Transparent
+                                ),
+                                center = ventTip,
+                                radius = r * 0.36f
+                            ),
+                            radius = r * 0.36f,
+                            center = ventTip
+                        )
+                        drawLine(inkColor, ventBase, ventTip, strokeWidth = (r * 0.42f).coerceAtLeast(4.2f), cap = StrokeCap.Round)
+                        drawLine(Color(0xFF44403C).copy(alpha = alpha), ventBase, ventTip, strokeWidth = (r * 0.30f).coerceAtLeast(3.0f), cap = StrokeCap.Round)
+                        drawCircle(color = PyreFlame.copy(alpha = alpha), radius = r * 0.15f, center = ventTip)
+                        drawCircle(color = PyreEmberGlow.copy(alpha = alpha), radius = r * 0.08f, center = ventTip)
+                    }
+
+                    // Iron-banded cylindrical kiln drum
+                    drawCircle(color = Color(0xFF292524).copy(alpha = alpha), radius = r * 0.80f, center = c)
+                    drawCircle(
+                        color = Color(0xFFB45309).copy(alpha = alpha),
+                        radius = r * 0.72f,
+                        center = c,
+                        style = Stroke(width = (r * 0.15f).coerceAtLeast(2.0f))
+                    )
+                    drawCircle(color = inkColor, radius = r * 0.80f, center = c, style = Stroke(width = outlineStroke * 0.9f))
+
+                    // Riveted iron bands across kiln mouth
+                    drawCircle(color = Color(0xFF4A1205).copy(alpha = alpha), radius = r * 0.56f, center = c)
+                    drawCircle(color = PyreFlame.copy(alpha = 0.92f * alpha), radius = r * 0.48f, center = c)
+                    drawLine(
+                        color = Color(0xFF1C1917).copy(alpha = 0.85f * alpha),
+                        start = c - Offset(dx * r * 0.50f, dy * r * 0.50f),
+                        end = c + Offset(dx * r * 0.50f, dy * r * 0.50f),
+                        strokeWidth = (r * 0.10f).coerceAtLeast(1.4f)
+                    )
+                    drawLine(
+                        color = Color(0xFF1C1917).copy(alpha = 0.85f * alpha),
+                        start = c - Offset(px * r * 0.50f, py * r * 0.50f),
+                        end = c + Offset(px * r * 0.50f, py * r * 0.50f),
+                        strokeWidth = (r * 0.10f).coerceAtLeast(1.4f)
+                    )
+
+                    // Rising orange-gold alchemical flame plume
+                    val plumeTip = Offset(c.x + sin(phaseRad) * r * 0.10f, c.y - r * (0.72f * flicker))
+                    val outerPlume = Path().apply {
+                        moveTo(c.x - r * 0.36f, c.y + r * 0.12f)
+                        quadraticTo(c.x - r * 0.46f, c.y - r * 0.30f, plumeTip.x, plumeTip.y)
+                        quadraticTo(c.x + r * 0.46f, c.y - r * 0.30f, c.x + r * 0.36f, c.y + r * 0.12f)
+                        close()
+                    }
+                    val innerPlume = Path().apply {
+                        moveTo(c.x - r * 0.20f, c.y + r * 0.08f)
+                        quadraticTo(c.x - r * 0.24f, c.y - r * 0.22f, plumeTip.x * 0.7f + c.x * 0.3f, c.y - r * (0.48f * flicker))
+                        quadraticTo(c.x + r * 0.24f, c.y - r * 0.22f, c.x + r * 0.20f, c.y + r * 0.08f)
+                        close()
+                    }
+                    drawPath(outerPlume, color = inkColor, style = Stroke(width = outlineStroke * 0.8f, join = StrokeJoin.Round))
+                    drawPath(outerPlume, color = PyreFlame.copy(alpha = alpha))
+                    drawPath(innerPlume, color = PyreEmberGlow.copy(alpha = alpha))
+                    drawCircle(color = Color(0xFFFFFBEB).copy(alpha = 0.95f * alpha), radius = r * 0.15f, center = c - Offset(0f, r * 0.08f))
+                }
+
+                3 -> {
+                    // Lv.3 Solar Obelisk: Gilded 8-ray bronze sun-crest turret with bright amber prism heart + pulsing heat halo
+                    val heatR = r * (1.12f + 0.10f * pulsePhase)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                PyreEmberGlow.copy(alpha = (0.34f + 0.14f * pulsePhase) * alpha),
+                                PyreFlame.copy(alpha = (0.20f + 0.10f * pulsePhase) * alpha),
+                                Color.Transparent
+                            ),
+                            center = c,
+                            radius = heatR
+                        ),
+                        radius = heatR,
+                        center = c
+                    )
+                    drawCircle(
+                        color = PyreEmberGlow.copy(alpha = (0.55f + 0.25f * pulsePhase) * alpha),
+                        radius = r * (0.94f + 0.05f * pulsePhase),
+                        center = c,
+                        style = Stroke(
+                            width = (r * 0.08f).coerceAtLeast(1.3f),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
+                        )
+                    )
+
+                    // Scorched bronze sanctum bed
+                    drawCircle(color = Color(0xFF3A1106).copy(alpha = alpha), radius = r * 0.76f, center = c)
+
+                    // Gilded 8-ray bronze sun-crest turret
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * 0.96f,
+                        innerRadius = r * 0.48f,
+                        points = 8,
+                        rotationRad = (PI / 8.0).toFloat(),
+                        color = Color(0xFFD97706).copy(alpha = alpha)
+                    )
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * 0.96f,
+                        innerRadius = r * 0.48f,
+                        points = 8,
+                        rotationRad = (PI / 8.0).toFloat(),
+                        color = inkColor,
+                        strokeWidth = outlineStroke * 0.78f
+                    )
+                    // Offset inner solar flame star
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * 0.72f,
+                        innerRadius = r * 0.36f,
+                        points = 8,
+                        rotationRad = 0f,
+                        color = PyreFlame.copy(alpha = alpha)
+                    )
+                    drawCircle(
+                        color = SovereignGoldBright.copy(alpha = 0.85f * alpha),
+                        radius = r * 0.46f,
+                        center = c,
+                        style = Stroke(width = (r * 0.08f).coerceAtLeast(1.2f))
+                    )
+
+                    // Bright faceted amber prism heart
+                    val prism = Path().apply {
+                        moveTo(c.x, c.y - r * 0.50f)
+                        lineTo(c.x + r * 0.38f, c.y)
+                        lineTo(c.x, c.y + r * 0.50f)
+                        lineTo(c.x - r * 0.38f, c.y)
+                        close()
+                    }
+                    val prismLit = Path().apply {
+                        moveTo(c.x, c.y - r * 0.50f)
+                        lineTo(c.x, c.y)
+                        lineTo(c.x - r * 0.38f, c.y)
+                        close()
+                    }
+                    drawPath(prism, color = PyreEmberGlow.copy(alpha = alpha))
+                    drawPath(prismLit, color = Color(0xFFFEF08A).copy(alpha = 0.78f * alpha))
+                    drawPath(prism, color = inkColor, style = Stroke(width = outlineStroke * 0.75f, join = StrokeJoin.Round))
+                    drawCircle(color = Color.White.copy(alpha = 0.95f * alpha), radius = r * (0.14f * flicker), center = c)
+                }
+
+                else -> {
+                    // Lv.4 Phoenix Crucible: Royal gilded solar crown furnace with counter-rotating flame star + 4 orbiting phoenix fire wisps
+                    val crownHaloR = r * (1.24f + 0.10f * pulsePhase)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                PyreEmberGlow.copy(alpha = (0.38f + 0.16f * pulsePhase) * alpha),
+                                PyreFlame.copy(alpha = (0.24f + 0.12f * pulsePhase) * alpha),
+                                Color.Transparent
+                            ),
+                            center = c,
+                            radius = crownHaloR
+                        ),
+                        radius = crownHaloR,
+                        center = c
+                    )
+
+                    // Molten crucible hearth well & gilded solar crown rim
+                    drawCircle(color = Color(0xFF2A0A04).copy(alpha = alpha), radius = r * 0.84f, center = c)
+                    drawCircle(
+                        color = SovereignGoldBright.copy(alpha = 0.92f * alpha),
+                        radius = r * 0.84f,
+                        center = c,
+                        style = Stroke(width = (r * 0.11f).coerceAtLeast(1.6f))
+                    )
+
+                    // Outer rotating blazing phoenix flame star (+orbitRad)
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * 1.04f,
+                        innerRadius = r * 0.50f,
+                        points = 8,
+                        rotationRad = orbitRad * 0.28f,
+                        color = PyreFlame.copy(alpha = alpha)
+                    )
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * 1.04f,
+                        innerRadius = r * 0.50f,
+                        points = 8,
+                        rotationRad = orbitRad * 0.28f,
+                        color = inkColor,
+                        strokeWidth = outlineStroke * 0.72f
+                    )
+
+                    // Inner counter-rotating gilded solar flame star (-orbitRad)
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * 0.72f,
+                        innerRadius = r * 0.34f,
+                        points = 6,
+                        rotationRad = -orbitRad * 0.40f + (PI / 6.0).toFloat(),
+                        color = PyreEmberGlow.copy(alpha = 0.96f * alpha)
+                    )
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * 0.72f,
+                        innerRadius = r * 0.34f,
+                        points = 6,
+                        rotationRad = -orbitRad * 0.40f + (PI / 6.0).toFloat(),
+                        color = SovereignGoldBright.copy(alpha = 0.90f * alpha),
+                        strokeWidth = (r * 0.06f).coerceAtLeast(1.0f)
+                    )
+
+                    // Molten white-gold phoenix core
+                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.32f, center = c)
+                    drawCircle(color = Color(0xFFFFFBEB).copy(alpha = alpha), radius = r * (0.20f * flicker), center = c)
+                    drawCircle(color = Color.White.copy(alpha = 0.96f * alpha), radius = r * 0.11f, center = c)
+
+                    // 4 orbiting phoenix fire wisps with swept fiery tails
+                    for (k in 0 until 4) {
+                        val a = orbitRad + (k * PI / 2.0).toFloat()
+                        val wispOrbitR = r * 1.02f
+                        val wispPos = c + Offset(cos(a) * wispOrbitR, sin(a) * wispOrbitR)
+                        val tailAngle = a - 0.36f
+                        val tailPos = c + Offset(cos(tailAngle) * (wispOrbitR * 0.96f), sin(tailAngle) * (wispOrbitR * 0.96f))
+
+                        // Swept phoenix wisp flame tail
+                        drawLine(
+                            color = PyreFlame.copy(alpha = 0.78f * alpha),
+                            start = tailPos,
+                            end = wispPos,
+                            strokeWidth = (r * 0.22f).coerceAtLeast(2.4f),
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = PyreEmberGlow.copy(alpha = 0.90f * alpha),
+                            start = Offset((tailPos.x + wispPos.x) * 0.5f, (tailPos.y + wispPos.y) * 0.5f),
+                            end = wispPos,
+                            strokeWidth = (r * 0.12f).coerceAtLeast(1.4f),
+                            cap = StrokeCap.Round
+                        )
+                        drawCircle(color = inkColor, radius = r * 0.20f, center = wispPos)
+                        drawCircle(color = PyreFlame.copy(alpha = alpha), radius = r * 0.16f, center = wispPos)
+                        drawCircle(color = PyreEmberGlow.copy(alpha = alpha), radius = r * 0.11f, center = wispPos)
+                        drawCircle(color = Color.White.copy(alpha = 0.95f * alpha), radius = r * 0.055f, center = wispPos)
+                    }
+                }
+            }
+
+            // Alchemical ignition ring burst when firing
+            if (firePulse > 0.08f) {
+                val flareR = r * (0.90f + (1f - firePulse) * 0.70f)
+                drawCircle(
+                    color = PyreEmberGlow.copy(alpha = firePulse * 0.88f * alpha),
+                    radius = flareR,
+                    center = c,
+                    style = Stroke(width = (r * 0.11f).coerceAtLeast(1.7f))
+                )
+                drawMuzzleSpark(c, r * 0.62f, PyreEmberGlow, firePulse * 0.88f * alpha)
+            }
+        }
     }
 
     // Golden tier pips along bottom rim (1..4) + crown gem for Max Tier Lv.4
@@ -2866,8 +4297,15 @@ private fun DrawScope.drawMuzzleSpark(
     }
 }
 
-private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pulsePhase: Float) {
-    val base = toPx(troop.position)
+private fun DrawScope.drawTroop(
+    troop: TroopEntity,
+    isOnPlayerBoard: Boolean,
+    map: BattleMap,
+    isSummonsFrenzied: Boolean,
+    pulsePhase: Float,
+    spinPhase: Float
+) {
+    val base = toPx(troop.position(map))
     val unit = min(size.width, size.height)
     val bobAmp = when (troop.type) {
         TroopType.SIEGE_RAM -> 0.003f
@@ -2876,10 +4314,11 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
     }
     val bobY = sin(troop.walkPhase) * unit * bobAmp
     val c = Offset(base.x, base.y + bobY)
-    val r = unit * troop.type.visualRadius * 1.72f
+    val bossScale = if (troop.isBoss) 1.24f else 1f
+    val r = unit * troop.type.visualRadius * 1.72f * bossScale
 
-    // Aspect-corrected travel facing angle along ArenaMapLayout S-curve
-    val dir = ArenaMapLayout.sampleDirection(troop.progress)
+    // Aspect-corrected travel facing angle along active BattleMap path
+    val dir = ArenaMapLayout.sampleDirection(troop.progress, map)
     val facingRad = atan2(dir.y * size.height, dir.x * size.width)
     val facingDeg = Math.toDegrees(facingRad.toDouble()).toFloat()
 
@@ -2908,6 +4347,57 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
         )
     }
 
+    // 1b. War Cry frenzy haste streaks behind summoned attackers
+    if (isSummonsFrenzied && !troop.isNeutralWave) {
+        val dx = cos(facingRad)
+        val dy = sin(facingRad)
+        val px = -dy
+        val py = dx
+        drawCircle(
+            color = PyreEmberGlow.copy(alpha = 0.22f + 0.14f * pulsePhase),
+            radius = r * 1.62f,
+            center = c
+        )
+        for (laneSign in listOf(-0.62f, 0f, 0.62f)) {
+            val tailStart = c - Offset(dx * r * 0.85f, dy * r * 0.85f) + Offset(px * r * laneSign, py * r * laneSign)
+            val tailLen = r * (0.90f + 0.35f * pulsePhase)
+            val tailEnd = tailStart - Offset(dx * tailLen, dy * tailLen)
+            drawLine(
+                color = PyreFlame.copy(alpha = 0.78f),
+                start = tailStart,
+                end = tailEnd,
+                strokeWidth = (r * 0.16f).coerceAtLeast(2.0f),
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = SovereignGoldBright.copy(alpha = 0.90f),
+                start = tailStart,
+                end = tailStart - Offset(dx * tailLen * 0.52f, dy * tailLen * 0.52f),
+                strokeWidth = (r * 0.08f).coerceAtLeast(1.2f),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+
+    // 1c. Boss Champion radiant golden underfoot aura
+    if (troop.isBoss) {
+        val bossAuraR = r * (1.58f + 0.10f * pulsePhase)
+        drawCircle(
+            color = SovereignGoldBright.copy(alpha = 0.24f + 0.12f * pulsePhase),
+            radius = bossAuraR,
+            center = c
+        )
+        drawCircle(
+            color = SovereignGoldBright.copy(alpha = 0.85f),
+            radius = r * 1.40f,
+            center = c,
+            style = Stroke(
+                width = 2.6f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 5f))
+            )
+        )
+    }
+
     // 2. Origin identity aura: distinct warm amber/gold standard-wave ring vs. vibrant team vanguard halo
     if (troop.isNeutralWave) {
         drawCircle(
@@ -2917,10 +4407,10 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
             style = Stroke(width = 4.0f)
         )
         drawCircle(
-            color = StandardWaveAmber.copy(alpha = 0.92f),
+            color = if (troop.isBoss) SovereignGoldBright else StandardWaveAmber.copy(alpha = 0.92f),
             radius = r * 1.26f,
             center = c,
-            style = Stroke(width = 2.2f)
+            style = Stroke(width = if (troop.isBoss) 2.8f else 2.2f)
         )
     } else {
         drawCircle(
@@ -2956,7 +4446,43 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
         hitFlash = troop.hitFlashTimer
     )
 
-    // 4. Enhanced chilled/slowed frost crystal ring & orbiting ice-shard shimmer
+    // 4a. Burning & Armor-Melt flickering flame wisps when ignited by Pyre Spire
+    if (troop.isBurning) {
+        val burnR = r * 1.34f
+        drawCircle(
+            color = PyreFlame.copy(alpha = 0.20f + 0.10f * pulsePhase),
+            radius = burnR * 1.06f,
+            center = c
+        )
+        drawCircle(
+            color = PyreEmberGlow.copy(alpha = 0.85f),
+            radius = burnR,
+            center = c,
+            style = Stroke(
+                width = 2.0f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
+            )
+        )
+        val spinRad = spinPhase * (PI * 2.0).toFloat()
+        for (k in 0 until 4) {
+            val a = spinRad + k * (PI / 2.0).toFloat()
+            val fx = c.x + cos(a) * r * 0.92f
+            val fy = c.y + sin(a) * r * 0.72f
+            val flameH = r * (0.42f + 0.16f * sin(spinRad * 2f + k))
+            val flameW = r * 0.20f
+            val tongue = Path().apply {
+                moveTo(fx, fy - flameH)
+                lineTo(fx + flameW, fy)
+                lineTo(fx, fy + flameW * 0.55f)
+                lineTo(fx - flameW, fy)
+                close()
+            }
+            drawPath(tongue, color = PyreFlame.copy(alpha = 0.92f))
+            drawCircle(color = PyreEmberGlow, radius = flameW * 0.55f, center = Offset(fx, fy - flameH * 0.2f))
+        }
+    }
+
+    // 4b. Enhanced chilled/slowed frost crystal ring & orbiting ice-shard shimmer
     if (troop.isSlowed) {
         val frostRadius = r * 1.42f
         drawCircle(
@@ -2974,7 +4500,7 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
             )
         )
         val shardSize = (r * 0.28f).coerceAtLeast(2.6f)
-        val baseAngle = pulsePhase * 0.9f
+        val baseAngle = spinPhase * (PI * 2.0).toFloat()
         for (i in 0 until 4) {
             val angle = baseAngle + i * (Math.PI / 2.0).toFloat()
             val sx = c.x + cos(angle) * frostRadius
@@ -2991,9 +4517,25 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
         }
     }
 
-    // 5. Overhead origin badge: diamond crest (standard round wave) vs. forward chevron banner (summoned attacker)
+    // 5. Overhead origin badge: Boss 3-point crown / diamond crest (standard wave) / chevron (summoned)
     val badgeY = c.y - r * 1.48f
-    if (troop.isNeutralWave) {
+    if (troop.isBoss) {
+        val cw = (r * 0.62f).coerceAtLeast(6.5f)
+        val ch = (r * 0.44f).coerceAtLeast(4.8f)
+        val crown = Path().apply {
+            moveTo(c.x - cw, badgeY + ch * 0.45f)
+            lineTo(c.x - cw * 0.85f, badgeY - ch * 0.55f)
+            lineTo(c.x - cw * 0.35f, badgeY + ch * 0.02f)
+            lineTo(c.x, badgeY - ch * 0.85f)
+            lineTo(c.x + cw * 0.35f, badgeY + ch * 0.02f)
+            lineTo(c.x + cw * 0.85f, badgeY - ch * 0.55f)
+            lineTo(c.x + cw, badgeY + ch * 0.45f)
+            close()
+        }
+        drawPath(crown, color = Color(0xEE0B0F1A), style = Stroke(width = 3.6f, join = StrokeJoin.Round))
+        drawPath(crown, color = SovereignGoldBright)
+        drawCircle(color = CrimsonBanner, radius = ch * 0.18f, center = Offset(c.x, badgeY + ch * 0.12f))
+    } else if (troop.isNeutralWave) {
         val dh = (r * 0.34f).coerceAtLeast(3.5f)
         val dw = dh * 0.92f
         val crest = Path().apply {
@@ -3029,12 +4571,12 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
         )
     }
 
-    // 6. Crisp HP bar above origin marker whenever damaged or for heavy units
+    // 6. Crisp HP bar above origin marker whenever damaged, heavy, or Boss Champion
     val hpFrac = (troop.hp / troop.maxHp).coerceIn(0f, 1f)
-    if (hpFrac < 0.99f || troop.type == TroopType.RUNE_GOLEM || troop.type == TroopType.SIEGE_RAM) {
-        val barW = r * 2.2f
-        val barH = (unit * 0.017f).coerceAtLeast(3.5f)
-        val barY = (badgeY - r * 0.58f - barH).coerceAtLeast(3f)
+    if (troop.isBoss || hpFrac < 0.99f || troop.type == TroopType.RUNE_GOLEM || troop.type == TroopType.SIEGE_RAM) {
+        val barW = r * (if (troop.isBoss) 2.5f else 2.2f)
+        val barH = (unit * (if (troop.isBoss) 0.022f else 0.017f)).coerceAtLeast(3.5f)
+        val barY = (badgeY - r * 0.62f - barH).coerceAtLeast(3f)
         val barTopLeft = Offset(c.x - barW * 0.5f, barY)
         drawRoundRect(
             color = Color(0xCC0B0F1A),
@@ -3797,10 +5339,40 @@ private fun DrawScope.drawProjectile(proj: ProjectileEntity) {
         TowerType.FROST -> {
             drawCircle(color = FrostCyan, radius = unit * (0.020f + tier * 0.003f), center = p)
         }
+
+        TowerType.PYRE -> {
+            val prev = toPx(proj.from)
+            val dx = p.x - prev.x
+            val dy = p.y - prev.y
+            val len = hypot(dx, dy).coerceAtLeast(1f)
+            val ux = dx / len
+            val uy = dy / len
+            val orbR = unit * (0.024f + tier * 0.004f)
+            val wakeLen = unit * (0.048f + tier * 0.010f)
+            // Blazing alchemical ember wake
+            drawLine(
+                color = PyreFlame.copy(alpha = 0.72f),
+                start = Offset(p.x - ux * wakeLen, p.y - uy * wakeLen),
+                end = p,
+                strokeWidth = orbR * 1.35f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = PyreEmberGlow.copy(alpha = 0.88f),
+                start = Offset(p.x - ux * wakeLen * 0.55f, p.y - uy * wakeLen * 0.55f),
+                end = p,
+                strokeWidth = orbR * 0.65f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = PyreFlame.copy(alpha = 0.50f), radius = orbR * 1.65f, center = p)
+            drawCircle(color = PyreFlame, radius = orbR, center = p)
+            drawCircle(color = PyreEmberGlow, radius = orbR * 0.68f, center = p)
+            drawCircle(color = Color(0xFFFFFBEB), radius = orbR * 0.34f, center = p)
+        }
     }
 }
 
-private fun DrawScope.drawVisualEffect(effect: VisualEffect, textPaint: Paint) {
+private fun DrawScope.drawVisualEffect(effect: VisualEffect, isPlayer: Boolean, textPaint: Paint) {
     val p = toPx(effect.position)
     val t = effect.normalizedProgress
     val alpha = (1f - t).coerceIn(0f, 1f)
@@ -3988,6 +5560,133 @@ private fun DrawScope.drawVisualEffect(effect: VisualEffect, textPaint: Paint) {
                     textSizePx = (unit * 0.064f).coerceIn(22f, 36f),
                     unit = unit,
                     textPaint = textPaint
+                )
+            }
+        }
+
+        EffectKind.PYRE_FLARE -> {
+            val expand = 0.30f + 0.70f * t
+            val rx = effect.radius * size.width * expand
+            val ry = effect.radius * size.height * expand
+            val topLeft = Offset(p.x - rx, p.y - ry)
+            val ovalSize = Size(rx * 2f, ry * 2f)
+
+            drawOval(
+                color = PyreFlame.copy(alpha = alpha * 0.34f),
+                topLeft = topLeft,
+                size = ovalSize
+            )
+            drawOval(
+                color = PyreEmberGlow.copy(alpha = alpha * 0.90f),
+                topLeft = topLeft,
+                size = ovalSize,
+                style = Stroke(width = 2.8f)
+            )
+            // 6 rising alchemical flame sparks
+            for (k in 0 until 6) {
+                val a = (k * PI / 3.0 + t * 0.85).toFloat()
+                val sx = p.x + cos(a) * rx * 0.78f
+                val sy = p.y + sin(a) * ry * 0.78f - t * unit * 0.045f
+                drawCircle(
+                    color = PyreEmberGlow.copy(alpha = alpha * 0.92f),
+                    radius = (unit * 0.015f * (1f - t * 0.45f)).coerceAtLeast(1.8f),
+                    center = Offset(sx, sy)
+                )
+            }
+        }
+
+        EffectKind.OVERCHARGE_PULSE -> {
+            val pulseR = unit * (0.12f + t * 0.75f)
+            drawCircle(
+                color = SovereignGoldBright.copy(alpha = alpha * 0.20f),
+                radius = pulseR,
+                center = p
+            )
+            drawCircle(
+                color = SovereignGoldBright.copy(alpha = alpha * 0.92f),
+                radius = pulseR,
+                center = p,
+                style = Stroke(width = 3.8f)
+            )
+            drawCircle(
+                color = FrostCyan.copy(alpha = alpha * 0.78f),
+                radius = pulseR * 0.76f,
+                center = p,
+                style = Stroke(
+                    width = 2.2f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
+                )
+            )
+            for (k in 0 until 8) {
+                val a = (k * PI / 4.0 + t * 0.4).toFloat()
+                val inner = pulseR * 0.55f
+                val outer = pulseR * 1.08f
+                drawLine(
+                    color = Color(0xFFFFFBEB).copy(alpha = alpha * 0.85f),
+                    start = Offset(p.x + cos(a) * inner, p.y + sin(a) * inner),
+                    end = Offset(p.x + cos(a) * outer, p.y + sin(a) * outer),
+                    strokeWidth = 2.4f,
+                    cap = StrokeCap.Round
+                )
+            }
+            val label = effect.label ?: "OVERCHARGE!"
+            drawClampedFloatingText(
+                text = label,
+                desiredX = p.x,
+                desiredBaselineY = p.y - unit * (0.10f + t * 0.14f),
+                textColor = SovereignGoldBright,
+                alpha = alpha,
+                textSizePx = (unit * 0.072f).coerceIn(24f, 40f),
+                unit = unit,
+                textPaint = textPaint
+            )
+        }
+
+        EffectKind.WAR_CRY_BURST -> {
+            val cryColor = if (isPlayer) CrimsonBanner else RoyalAzure
+            val cryGlow = if (isPlayer) CrimsonGlow else RoyalAzureGlow
+            val rippleR = unit * (0.10f + t * 0.55f)
+            drawCircle(
+                color = cryColor.copy(alpha = alpha * 0.22f),
+                radius = rippleR,
+                center = p
+            )
+            drawCircle(
+                color = cryGlow.copy(alpha = alpha * 0.92f),
+                radius = rippleR,
+                center = p,
+                style = Stroke(width = 3.6f)
+            )
+            drawCircle(
+                color = SovereignGoldBright.copy(alpha = alpha * 0.82f),
+                radius = rippleR * 0.66f,
+                center = p,
+                style = Stroke(width = 2.4f)
+            )
+            val label = effect.label ?: "WAR CRY!"
+            drawClampedFloatingText(
+                text = label,
+                desiredX = p.x,
+                desiredBaselineY = p.y - unit * (0.09f + t * 0.14f),
+                textColor = cryGlow,
+                alpha = alpha,
+                textSizePx = (unit * 0.070f).coerceIn(24f, 38f),
+                unit = unit,
+                textPaint = textPaint
+            )
+        }
+
+        EffectKind.DEATH_BURST -> {
+            val spread = unit * (0.015f + t * 0.075f)
+            for (k in 0 until 6) {
+                val a = (k * PI / 3.0 + (effect.id % 5L) * 0.21).toFloat()
+                val px = p.x + cos(a) * spread
+                val py = p.y + sin(a) * spread - t * unit * 0.018f
+                val dotR = (unit * 0.015f * (1f - t * 0.65f)).coerceAtLeast(1.4f)
+                drawCircle(
+                    color = (if (k % 2 == 0) ParchmentInk else SovereignGoldBright).copy(alpha = alpha * 0.85f),
+                    radius = dotR,
+                    center = Offset(px, py)
                 )
             }
         }
@@ -4280,5 +5979,6 @@ fun TowerType.accentColor(): Color = when (this) {
     TowerType.ARCHER -> SovereignGold
     TowerType.ARCANE -> ArcaneViolet
     TowerType.FROST -> FrostCyan
+    TowerType.PYRE -> PyreFlame
     TowerType.BOMBARD -> BombardEmber
 }

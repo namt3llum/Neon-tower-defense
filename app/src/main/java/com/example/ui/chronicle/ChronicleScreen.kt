@@ -25,6 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,10 +53,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.CampaignMedal
 import com.example.data.CareerStats
 import com.example.data.MatchRecordEntity
+import com.example.data.MatchRepository
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.MatchOutcome
 import com.example.ui.theme.CrimsonBanner
@@ -67,6 +75,7 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SlateSurfaceHigh
 import com.example.ui.theme.SovereignGold
 import com.example.ui.theme.SovereignGoldBright
+import com.example.ui.theme.SubtleSteel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,6 +89,9 @@ fun ChronicleScreen(
 ) {
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     val dateFormatter = remember { SimpleDateFormat("MMM d • HH:mm", Locale.getDefault()) }
+    val medals = remember(careerStats.medals) {
+        careerStats.medals.ifEmpty { MatchRepository.computeMedals(emptyList()) }
+    }
 
     val recordSummary = if (careerStats.draws > 0) {
         "${careerStats.wins}W – ${careerStats.draws}D – ${careerStats.losses}L"
@@ -134,50 +146,24 @@ fun ChronicleScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            if (records.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(
-                            shape = CircleShape,
-                            color = SlateSurfaceHigh,
-                            modifier = Modifier.size(72.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.History,
-                                    contentDescription = null,
-                                    tint = SovereignGold,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = stringResource(R.string.chronicle_empty_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = ParchmentInk,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = stringResource(R.string.chronicle_empty_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSilver,
-                            textAlign = TextAlign.Center
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item(key = "campaign_medals") {
+                    CampaignMedalsCard(medals = medals)
+                }
+
+                if (records.isEmpty()) {
+                    item(key = "empty_chronicle") {
+                        EmptyChroniclePlaceholder(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 32.dp)
                         )
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                } else {
                     items(records, key = { it.id }) { record ->
                         MatchRecordCard(record = record, dateFormatter = dateFormatter)
                     }
@@ -231,6 +217,183 @@ fun ChronicleScreen(
                     )
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun CampaignMedalsCard(
+    medals: List<CampaignMedal>,
+    modifier: Modifier = Modifier
+) {
+    val unlockedCount = medals.count { it.unlocked }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("campaign_medals_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (unlockedCount > 0) SovereignGold.copy(alpha = 0.45f) else SlateBorder
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEvents,
+                        contentDescription = null,
+                        tint = SovereignGoldBright,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Campaign Medals",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ParchmentInk
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (unlockedCount > 0) SovereignGold.copy(alpha = 0.16f) else SlateSurfaceHigh,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (unlockedCount > 0) SovereignGold.copy(alpha = 0.55f) else SlateBorder
+                    )
+                ) {
+                    Text(
+                        text = "$unlockedCount/${medals.size} Unlocked",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (unlockedCount > 0) SovereignGoldBright else MutedSilver,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            medals.chunked(2).forEach { rowMedals ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowMedals.forEach { medal ->
+                        CampaignMedalTile(
+                            medal = medal,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (rowMedals.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampaignMedalTile(
+    medal: CampaignMedal,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.testTag("medal_${medal.id}"),
+        shape = RoundedCornerShape(10.dp),
+        color = if (medal.unlocked) SovereignGold.copy(alpha = 0.14f) else ObsidianNight.copy(alpha = 0.55f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (medal.unlocked) SovereignGoldBright.copy(alpha = 0.70f) else SlateBorder.copy(alpha = 0.70f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (medal.unlocked) SovereignGold.copy(alpha = 0.24f) else SlateSurfaceHigh,
+                modifier = Modifier.size(26.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (medal.unlocked) Icons.Rounded.WorkspacePremium else Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = if (medal.unlocked) SovereignGoldBright else SubtleSteel,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = medal.title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = if (medal.unlocked) SovereignGoldBright else MutedSilver,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = medal.requirement,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp
+                    ),
+                    color = if (medal.unlocked) ParchmentInk.copy(alpha = 0.84f) else SubtleSteel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyChroniclePlaceholder(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = SlateSurfaceHigh,
+            modifier = Modifier.size(72.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.History,
+                    contentDescription = null,
+                    tint = SovereignGold,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = stringResource(R.string.chronicle_empty_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = ParchmentInk,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.chronicle_empty_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MutedSilver,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -310,6 +473,25 @@ private fun MatchRecordCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MutedSilver
                 )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Map,
+                        contentDescription = null,
+                        tint = SovereignGold,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = record.map.title,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = ParchmentInk.copy(alpha = 0.90f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     RecordChip("R${record.roundsReached}", ParchmentInk)

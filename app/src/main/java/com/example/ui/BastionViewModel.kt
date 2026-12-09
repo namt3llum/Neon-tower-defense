@@ -16,8 +16,11 @@ import com.example.game.engine.MatchSimulation
 import com.example.game.engine.OpponentController
 import com.example.game.engine.TacticalAiCommander
 import com.example.game.model.AiDifficulty
+import com.example.game.model.BattleMap
 import com.example.game.model.BattleState
+import com.example.game.model.CommanderPower
 import com.example.game.model.EffectKind
+import com.example.game.model.GameCatalog
 import com.example.game.model.MatchOutcome
 import com.example.game.model.Side
 import com.example.game.model.TowerType
@@ -59,11 +62,21 @@ class BastionViewModel(
         initialValue = emptyList()
     )
 
+    private val _selectedMap = MutableStateFlow(BattleMap.KINGSROAD_CROSSING)
+    val selectedMap: StateFlow<BattleMap> = _selectedMap.asStateFlow()
+
     private val _battleState = MutableStateFlow<BattleState?>(null)
     val battleState: StateFlow<BattleState?> = _battleState.asStateFlow()
 
     init {
         syncMusicMood(null)
+    }
+
+    fun selectMap(map: BattleMap) {
+        if (_selectedMap.value != map) {
+            _selectedMap.value = map
+            audio.playSfx(SoundEffect.UI_CLICK)
+        }
     }
 
     fun toggleMusic() {
@@ -89,11 +102,11 @@ class BastionViewModel(
         syncMusicMood(_battleState.value)
     }
 
-    fun startMatch(difficulty: AiDifficulty) {
+    fun startMatch(difficulty: AiDifficulty, map: BattleMap = _selectedMap.value) {
         stopLoop()
         persistedCurrentMatch = false
         opponentController = TacticalAiCommander(difficulty)
-        val initial = simulation.createInitialState(difficulty)
+        val initial = simulation.createInitialState(difficulty, map)
         _battleState.value = initial
         audio.playSfx(SoundEffect.UI_CLICK)
         syncMusicMood(initial)
@@ -101,8 +114,10 @@ class BastionViewModel(
     }
 
     fun restartMatch() {
-        val currentDifficulty = _battleState.value?.difficulty ?: AiDifficulty.EASY
-        startMatch(currentDifficulty)
+        val current = _battleState.value
+        val currentDifficulty = current?.difficulty ?: AiDifficulty.EASY
+        val currentMap = current?.map ?: _selectedMap.value
+        startMatch(currentDifficulty, currentMap)
     }
 
     fun exitMatch() {
@@ -128,10 +143,36 @@ class BastionViewModel(
             toggled = false
             if (state == null) return@update null
             toggled = true
-            state.copy(speedMultiplier = if (state.speedMultiplier == 1) 2 else 1)
+            val nextSpeed = when (state.speedMultiplier) {
+                1 -> 2
+                2 -> 3
+                else -> 1
+            }
+            state.copy(speedMultiplier = nextSpeed)
         }
         if (toggled) {
             audio.playSfx(SoundEffect.UI_CLICK)
+        }
+    }
+
+    fun activatePower(power: CommanderPower) {
+        var activated = false
+        _battleState.update { state ->
+            activated = false
+            if (state == null || state.isFinished || state.isPaused) return@update state
+            val wasReady = state.player.isPowerReady(power)
+            val updated = simulation.applyCommand(state, MatchCommand.ActivatePower(Side.PLAYER, power))
+            if (wasReady && !updated.player.isPowerReady(power)) {
+                activated = true
+            }
+            updated
+        }
+        if (activated) {
+            val sfx = when (power) {
+                CommanderPower.OVERCHARGE -> SoundEffect.OVERCHARGE_CAST
+                CommanderPower.WAR_CRY -> SoundEffect.WAR_CRY_CAST
+            }
+            audio.playSfx(sfx)
         }
     }
 
@@ -309,8 +350,13 @@ class BastionViewModel(
         }
 
         if (next.currentRound > previous.currentRound) {
-            val urgencyPitch = if (next.currentRound >= 11) 1.08f else 1.0f
-            audio.playSfx(SoundEffect.WAVE_HORN, pitchScale = urgencyPitch)
+            val waveSpec = GameCatalog.roundWaveSpec(next.currentRound)
+            if (waveSpec.hasBoss) {
+                audio.playSfx(SoundEffect.BOSS_SPAWN)
+            } else {
+                val urgencyPitch = if (waveSpec.isOvertime) 1.08f else 1.0f
+                audio.playSfx(SoundEffect.WAVE_HORN, pitchScale = urgencyPitch)
+            }
         }
 
         if (next.player.totalPassiveGoldEarned > previous.player.totalPassiveGoldEarned) {
@@ -323,6 +369,7 @@ class BastionViewModel(
 
         val minNewId = previous.nextEntityId
         val newPlayerEffects = next.player.effects.filter { it.id >= minNewId }
+        val newRivalEffects = next.rival.effects.filter { it.id >= minNewId }
         val newPlayerProjectiles = next.player.projectiles.filter { it.id >= minNewId }
 
         if (newPlayerEffects.any { it.kind == EffectKind.FROST_NOVA }) {
@@ -330,6 +377,9 @@ class BastionViewModel(
         }
         if (newPlayerEffects.any { it.kind == EffectKind.BOMBARD_BLAST }) {
             audio.playSfx(SoundEffect.BOMBARD_BLAST)
+        }
+        if (newPlayerEffects.any { it.kind == EffectKind.PYRE_FLARE }) {
+            audio.playSfx(SoundEffect.PYRE_BURN)
         }
         if (
             newPlayerEffects.any { it.kind == EffectKind.ARCANE_CHAIN } ||
@@ -339,6 +389,17 @@ class BastionViewModel(
         }
         if (newPlayerProjectiles.any { it.sourceTowerType == TowerType.ARCHER }) {
             audio.playSfx(SoundEffect.ARROW_FIRE, volumeScale = 0.55f)
+        }
+
+        // Subtle distant cues when the rival triggers a Commander Power during step()
+        if (newRivalEffects.any { it.kind == EffectKind.OVERCHARGE_PULSE }) {
+            audio.playSfx(SoundEffect.OVERCHARGE_CAST, volumeScale = 0.55f)
+        }
+        if (
+            newPlayerEffects.any { it.kind == EffectKind.WAR_CRY_BURST } ||
+            newRivalEffects.any { it.kind == EffectKind.WAR_CRY_BURST }
+        ) {
+            audio.playSfx(SoundEffect.WAR_CRY_CAST, volumeScale = 0.55f)
         }
     }
 

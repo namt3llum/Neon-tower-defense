@@ -2,7 +2,9 @@ package com.example.game.engine
 
 import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
+import com.example.game.model.BattleMap
 import com.example.game.model.BattleState
+import com.example.game.model.CommanderPower
 import com.example.game.model.Side
 import com.example.game.model.TargetingMode
 import com.example.game.model.TowerEntity
@@ -12,8 +14,9 @@ import kotlin.random.Random
 
 /**
  * Tactical AI commander with three distinct personalities (Squire, Knight, Warlord).
- * Evaluates incoming lane danger with type-weighted tower power, counter-builds against armor/swarms,
- * adjusts targeting modes, respects round-based troop unlocks, upgrades choke points,
+ * Evaluates incoming lane danger with type-weighted tower power, counter-builds against armor/swarms
+ * (including Pyre Spire armor-melt synergy), activates Overcharge and War Cry Commander Powers,
+ * adjusts targeting modes across all 3 maps, respects round-based troop unlocks, upgrades choke points,
  * and invests surplus gold into Eco troops or coordinated Siege pushes.
  */
 class TacticalAiCommander(
@@ -24,8 +27,11 @@ class TacticalAiCommander(
     private var thinkTimer: Float = 0.7f
     private var rushReserveMode: Boolean = false
 
-    // Prioritized choke-point slots across all 8 S-curve plots (center bends first)
-    private val preferredSlotOrder = listOf(2, 1, 0, 4, 3, 5, 6, 7)
+    private fun preferredSlotOrderFor(map: BattleMap): List<Int> = when (map) {
+        BattleMap.KINGSROAD_CROSSING -> listOf(2, 1, 0, 4, 3, 5, 6, 7)
+        BattleMap.TWIN_SWITCHBACK -> listOf(1, 2, 0, 3, 4, 7, 6, 5)
+        BattleMap.CITADEL_GAUNTLET -> listOf(0, 3, 4, 5, 1, 2, 6, 7)
+    }
 
     override fun reset() {
         thinkTimer = 0.7f
@@ -42,6 +48,8 @@ class TacticalAiCommander(
 
         val ai = state.rival
         val player = state.player
+        val mapPlots = ArenaMapLayout.buildPlots(state.map)
+        val preferredSlotOrder = preferredSlotOrderFor(state.map)
         val commands = mutableListOf<MatchCommand>()
         var projectedGold = ai.gold
         val projectedTowers = ai.towers.toMutableMap()
@@ -54,8 +62,8 @@ class TacticalAiCommander(
         val queuedIncomingHp = ai.pendingSpawns.sumOf { it.troopType.maxHp * it.hpMultiplier * 0.45 }
         val incomingHp = (activeIncomingHp + queuedIncomingHp).toFloat()
 
-        val hasHeavyArmoredThreat = ai.troops.any { it.type.armor >= 8f } ||
-            ai.pendingSpawns.any { it.troopType.armor >= 8f }
+        val hasHeavyArmoredThreat = ai.troops.any { it.type.armor >= 8f || it.isBoss } ||
+            ai.pendingSpawns.any { it.troopType.armor >= 8f || it.isBoss }
         val hasArmoredThreat = hasHeavyArmoredThreat ||
             ai.troops.any { it.type.armor >= 4f } ||
             ai.pendingSpawns.any { it.troopType.armor >= 4f }
@@ -69,7 +77,29 @@ class TacticalAiCommander(
             (incomingHp > towerPower * 0.72f) ||
             (castleUrgent && projectedTowers.size < 5)
 
-        // Free tactical targeting tweak on MEDIUM/HARD when countering armored or fast waves
+        // Commander Powers on MEDIUM/HARD: Overcharge defensively, War Cry offensively
+        if (difficulty != AiDifficulty.EASY) {
+            if (ai.overchargeCooldown <= 0f &&
+                projectedTowers.isNotEmpty() &&
+                ai.troops.isNotEmpty() &&
+                (incomingHp > towerPower * 0.85f || castleUrgent)
+            ) {
+                commands.add(MatchCommand.ActivatePower(Side.RIVAL, CommanderPower.OVERCHARGE))
+            }
+
+            if (ai.warCryCooldown <= 0f && !player.isSummonsFrenzied) {
+                val rivalSummonsOnPlayerLane = player.troops.filter { !it.isNeutralWave }
+                val hasStrongPush = rivalSummonsOnPlayerLane.size >= 3 ||
+                    rivalSummonsOnPlayerLane.any {
+                        it.type == TroopType.RUNE_GOLEM || it.type == TroopType.SIEGE_RAM
+                    }
+                if (hasStrongPush) {
+                    commands.add(MatchCommand.ActivatePower(Side.RIVAL, CommanderPower.WAR_CRY))
+                }
+            }
+        }
+
+        // Free tactical targeting tweak on MEDIUM/HARD when countering armored/boss or fast waves
         if (difficulty != AiDifficulty.EASY && projectedTowers.isNotEmpty()) {
             maybeAddTargetingTweak(
                 towers = projectedTowers,
@@ -86,7 +116,7 @@ class TacticalAiCommander(
             }
 
             val emptySlot = preferredSlotOrder.firstOrNull {
-                it !in projectedTowers && it < ArenaMapLayout.buildPlots.size
+                it !in projectedTowers && it < mapPlots.size
             }
             val shouldUpgradeFirst = projectedTowers.isNotEmpty() &&
                 (emptySlot == null || (projectedTowers.size >= 3 && random.nextFloat() < difficulty.upgradeThreshold))
@@ -176,7 +206,9 @@ class TacticalAiCommander(
                 availableGold = projectedGold,
                 cooldowns = projectedCooldowns,
                 playerTowerCount = player.towers.size,
-                playerHasArcane = player.towers.values.any { it.type == TowerType.ARCANE },
+                playerHasAntiArmor = player.towers.values.any {
+                    it.type == TowerType.ARCANE || it.type == TowerType.PYRE
+                },
                 isAtMaxIncome = ai.isAtMaxIncome
             )
             if (troopToSend != null) {
@@ -200,12 +232,14 @@ class TacticalAiCommander(
 
     private fun estimateTowerPower(towers: Collection<TowerEntity>): Float {
         val hasFrost = towers.any { it.type == TowerType.FROST }
+        val hasPyre = towers.any { it.type == TowerType.PYRE }
         return towers.sumOf { tower ->
             val basePower = when (tower.type) {
                 TowerType.ARCHER -> 105.0
                 TowerType.ARCANE -> 145.0
                 TowerType.FROST -> 85.0
                 TowerType.BOMBARD -> 155.0
+                TowerType.PYRE -> 140.0
             }
             val levelScale = when (tower.level) {
                 1 -> 1.0
@@ -218,7 +252,12 @@ class TacticalAiCommander(
             } else {
                 1.0
             }
-            basePower * levelScale * chillSynergy
+            val pyreArmorShredSynergy = if (hasPyre && (tower.type == TowerType.ARCHER || tower.type == TowerType.BOMBARD)) {
+                1.15
+            } else {
+                1.0
+            }
+            basePower * levelScale * chillSynergy * pyreArmorShredSynergy
         }.toFloat()
     }
 
@@ -242,12 +281,12 @@ class TacticalAiCommander(
         castleHp: Int
     ): Boolean {
         if (difficulty == AiDifficulty.EASY || existingTypes.isEmpty()) return false
-        val hasArcane = TowerType.ARCANE in existingTypes
+        val hasAntiArmor = TowerType.ARCANE in existingTypes || TowerType.PYRE in existingTypes
         val hasFrost = TowerType.FROST in existingTypes
         val minTowerCost = TowerType.ARCHER.buildCost
 
-        // Don't panic-buy an Archer against armored foes when nearly able to afford Arcane
-        if (hasArmoredThreat && !hasArcane && availableGold in minTowerCost until TowerType.ARCANE.buildCost && castleHp > 5) {
+        // Don't panic-buy an Archer against armored foes when nearly able to afford Arcane or Pyre
+        if (hasArmoredThreat && !hasAntiArmor && availableGold in minTowerCost until TowerType.ARCANE.buildCost && castleHp > 5) {
             return true
         }
         // Save briefly for Frost synergy as second tower if castle is not immediately dying
@@ -264,11 +303,13 @@ class TacticalAiCommander(
         commands: MutableList<MatchCommand>
     ) {
         if (hasHeavyArmoredThreat) {
-            val arcane = towers.values.firstOrNull {
-                it.type == TowerType.ARCANE && it.type.supportsTargeting && it.targetingMode != TargetingMode.STRONGEST
+            val antiArmorTower = towers.values.firstOrNull {
+                (it.type == TowerType.ARCANE || it.type == TowerType.PYRE) &&
+                    it.type.supportsTargeting &&
+                    it.targetingMode != TargetingMode.STRONGEST
             }
-            if (arcane != null) {
-                commands.add(MatchCommand.CycleTargeting(Side.RIVAL, arcane.slotIndex))
+            if (antiArmorTower != null) {
+                commands.add(MatchCommand.CycleTargeting(Side.RIVAL, antiArmorTower.slotIndex))
                 return
             }
         }
@@ -307,29 +348,46 @@ class TacticalAiCommander(
         val hasFrost = TowerType.FROST in existingTypes
         val hasArcane = TowerType.ARCANE in existingTypes
         val hasBombard = TowerType.BOMBARD in existingTypes
+        val hasPyre = TowerType.PYRE in existingTypes
+        val hasPhysicalCarry = TowerType.ARCHER in existingTypes || TowerType.BOMBARD in existingTypes
 
         val priorityList: List<TowerType> = when (difficulty) {
             AiDifficulty.EASY -> listOf(
                 TowerType.ARCHER,
                 TowerType.FROST,
                 TowerType.ARCANE,
+                TowerType.PYRE,
                 TowerType.BOMBARD
             )
             AiDifficulty.MEDIUM -> buildList {
                 if (existingTypes.isEmpty()) add(TowerType.ARCHER)
-                if (hasArmoredThreat && !hasArcane) add(TowerType.ARCANE)
+                if (hasArmoredThreat && !hasArcane && !hasPyre) {
+                    add(TowerType.ARCANE)
+                    add(TowerType.PYRE)
+                }
                 if (!hasFrost && existingTypes.size >= 1) add(TowerType.FROST)
+                if (!hasPyre && (hasArmoredThreat || (hasFastOrSwarmThreat && hasPhysicalCarry) || existingTypes.size >= 2)) {
+                    add(TowerType.PYRE)
+                }
                 if (hasFastOrSwarmThreat && !hasBombard) add(TowerType.BOMBARD)
+                add(TowerType.PYRE)
                 add(TowerType.ARCANE)
                 add(TowerType.ARCHER)
                 add(TowerType.BOMBARD)
             }
             AiDifficulty.HARD -> buildList {
                 if (existingTypes.isEmpty()) add(TowerType.ARCHER)
-                if (hasArmoredThreat && !hasArcane) add(TowerType.ARCANE)
+                if (hasArmoredThreat && !hasArcane && !hasPyre) {
+                    add(TowerType.PYRE)
+                    add(TowerType.ARCANE)
+                }
                 if (!hasFrost) add(TowerType.FROST)
+                if (!hasPyre && (hasArmoredThreat || hasPhysicalCarry || existingTypes.size >= 2)) {
+                    add(TowerType.PYRE)
+                }
                 if (!hasArcane) add(TowerType.ARCANE)
                 if (!hasBombard) add(TowerType.BOMBARD)
+                add(TowerType.PYRE)
                 add(TowerType.ARCANE)
                 add(TowerType.BOMBARD)
                 add(TowerType.ARCHER)
@@ -344,14 +402,14 @@ class TacticalAiCommander(
         availableGold: Int,
         cooldowns: Map<TroopType, Float>,
         playerTowerCount: Int,
-        playerHasArcane: Boolean,
+        playerHasAntiArmor: Boolean,
         isAtMaxIncome: Boolean
     ): TroopType? {
         val candidates = buildList {
             if (elapsedSeconds > 65f && difficulty != AiDifficulty.EASY) {
                 add(TroopType.SIEGE_RAM)
             }
-            if (elapsedSeconds > 35f && (!playerHasArcane || difficulty == AiDifficulty.HARD || isAtMaxIncome)) {
+            if (elapsedSeconds > 35f && (!playerHasAntiArmor || difficulty == AiDifficulty.HARD || isAtMaxIncome)) {
                 add(TroopType.RUNE_GOLEM)
             }
             if (elapsedSeconds > 20f && (playerTowerCount <= 2 || random.nextFloat() < 0.45f || isAtMaxIncome)) {

@@ -25,7 +25,7 @@ import kotlin.random.Random
  *
  * Manages both:
  * 1. Procedural low-latency sound effects via [SoundPool] backed by lazily synthesized WAV files
- *    cached once in `cacheDir/sfx_bank_v1` on [Dispatchers.IO], with per-effect cooldown throttling
+ *    cached once in `cacheDir/sfx_bank_v2` on [Dispatchers.IO], with per-effect cooldown throttling
  *    and subtle natural pitch variation.
  * 2. Real-time procedural medieval soundtrack playback via [ProceduralMusicEngine].
  *
@@ -236,6 +236,7 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         SoundEffect.ARCANE_ZAP -> 110L
         SoundEffect.FROST_PULSE -> 160L
         SoundEffect.BOMBARD_BLAST -> 140L
+        SoundEffect.PYRE_BURN -> 150L
         SoundEffect.TROOP_SUMMON -> 100L
         SoundEffect.KILL_BOUNTY -> 75L
         SoundEffect.INCOME_PAYOUT -> 250L
@@ -243,6 +244,9 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         SoundEffect.CASTLE_HIT -> 180L
         SoundEffect.VICTORY_FANFARE -> 600L
         SoundEffect.DEFEAT_DIRGE -> 600L
+        SoundEffect.OVERCHARGE_CAST -> 500L
+        SoundEffect.WAR_CRY_CAST -> 500L
+        SoundEffect.BOSS_SPAWN -> 700L
     }
 
     private fun pitchJitterFor(effect: SoundEffect): Float = when (effect) {
@@ -250,18 +254,22 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         SoundEffect.ARCANE_ZAP,
         SoundEffect.FROST_PULSE,
         SoundEffect.BOMBARD_BLAST,
+        SoundEffect.PYRE_BURN,
         SoundEffect.KILL_BOUNTY,
         SoundEffect.TOWER_SELL,
         SoundEffect.CASTLE_HIT,
         SoundEffect.TROOP_SUMMON -> COMBAT_PITCH_JITTER
         SoundEffect.UI_CLICK -> UI_PITCH_JITTER
-        // Preserve musical pitch accuracy on harmonic fanfares, horns, and chimes
+        // Preserve musical pitch accuracy on harmonic fanfares, horns, powers, boss stings, and chimes
         SoundEffect.TOWER_BUILD,
         SoundEffect.TOWER_UPGRADE,
         SoundEffect.INCOME_PAYOUT,
         SoundEffect.WAVE_HORN,
         SoundEffect.VICTORY_FANFARE,
-        SoundEffect.DEFEAT_DIRGE -> 0f
+        SoundEffect.DEFEAT_DIRGE,
+        SoundEffect.OVERCHARGE_CAST,
+        SoundEffect.WAR_CRY_CAST,
+        SoundEffect.BOSS_SPAWN -> 0f
     }
 
     private fun baseVolumeFor(effect: SoundEffect): Float = when (effect) {
@@ -272,21 +280,28 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         SoundEffect.FROST_PULSE -> 0.72f
         SoundEffect.TOWER_SELL -> 0.74f
         SoundEffect.INCOME_PAYOUT -> 0.76f
+        SoundEffect.PYRE_BURN -> 0.78f
         SoundEffect.TOWER_BUILD -> 0.82f
         SoundEffect.TROOP_SUMMON -> 0.82f
         SoundEffect.TOWER_UPGRADE -> 0.85f
         SoundEffect.BOMBARD_BLAST -> 0.86f
         SoundEffect.CASTLE_HIT -> 0.90f
         SoundEffect.WAVE_HORN -> 0.92f
-        SoundEffect.VICTORY_FANFARE -> 0.95f
+        SoundEffect.OVERCHARGE_CAST -> 0.92f
         SoundEffect.DEFEAT_DIRGE -> 0.92f
+        SoundEffect.WAR_CRY_CAST -> 0.94f
+        SoundEffect.VICTORY_FANFARE -> 0.95f
+        SoundEffect.BOSS_SPAWN -> 0.95f
     }
 
     private fun priorityFor(effect: SoundEffect): Int = when (effect) {
         SoundEffect.VICTORY_FANFARE,
         SoundEffect.DEFEAT_DIRGE,
         SoundEffect.WAVE_HORN,
-        SoundEffect.CASTLE_HIT -> 3
+        SoundEffect.CASTLE_HIT,
+        SoundEffect.OVERCHARGE_CAST,
+        SoundEffect.WAR_CRY_CAST,
+        SoundEffect.BOSS_SPAWN -> 3
         SoundEffect.TOWER_BUILD,
         SoundEffect.TOWER_UPGRADE,
         SoundEffect.TOWER_SELL,
@@ -299,7 +314,7 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         private const val PREFS_NAME = "bastion_audio_prefs"
         private const val KEY_MUSIC_ENABLED = "music_enabled"
         private const val KEY_SFX_ENABLED = "sfx_enabled"
-        private const val SFX_CACHE_DIR = "sfx_bank_v1"
+        private const val SFX_CACHE_DIR = "sfx_bank_v2"
         private const val MAX_SFX_STREAMS = 10
         private const val WAV_HEADER_BYTES = 44L
         private const val COMBAT_PITCH_JITTER = 0.04f // +/- 4%

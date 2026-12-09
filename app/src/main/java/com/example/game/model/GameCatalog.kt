@@ -8,6 +8,51 @@ enum class Side {
     RIVAL
 }
 
+enum class BattleMap(
+    val title: String,
+    val subtitle: String,
+    val description: String
+) {
+    KINGSROAD_CROSSING(
+        title = "Kingsroad Crossing",
+        subtitle = "Balanced S-Curve",
+        description = "Classic winding highway with 8 balanced bend chokes."
+    ),
+    TWIN_SWITCHBACK(
+        title = "Twin Switchback",
+        subtitle = "Long Killbox",
+        description = "Tight double-hairpin switchbacks rewarding AoE Frost, Pyre, and Bombard setups."
+    ),
+    CITADEL_GAUNTLET(
+        title = "Citadel Gauntlet",
+        subtitle = "Fast Assault",
+        description = "Shorter high-tempo siege lane with a central fortified choke island."
+    )
+}
+
+enum class CommanderPower(
+    val title: String,
+    val shortLabel: String,
+    val cooldownSeconds: Float,
+    val durationSeconds: Float,
+    val summary: String
+) {
+    OVERCHARGE(
+        title = "Overcharge",
+        shortLabel = "Overcharge",
+        cooldownSeconds = 35f,
+        durationSeconds = 6.0f,
+        summary = "+45% tower attack speed for 6s"
+    ),
+    WAR_CRY(
+        title = "War Cry",
+        shortLabel = "War Cry",
+        cooldownSeconds = 38f,
+        durationSeconds = 5.0f,
+        summary = "+35% speed for your summoned troops for 5s"
+    )
+}
+
 enum class TargetingMode(val label: String) {
     FIRST("First"),
     STRONGEST("Strongest"),
@@ -106,6 +151,23 @@ enum class TowerType(
         baseRange = 0.28f,
         baseFireInterval = 1.55f,
         splashRadius = 0.115f
+    ),
+    PYRE(
+        title = "Pyre Spire",
+        shortName = "Pyre",
+        roleTag = "Burn DoT • Armor Melt",
+        description = "Hurls alchemical fireballs that ignite clustered foes and melt armor so Archers and Bombards tear through heavy tanks.",
+        synergyHint = "Melts enemy armor (-4 to -11) & burns over time",
+        buildCost = 115,
+        upgradeToLv2Cost = 190,
+        upgradeToLv3Cost = 340,
+        upgradeToLv4Cost = 600,
+        baseDamage = 18f,
+        baseRange = 0.27f,
+        baseFireInterval = 1.15f,
+        splashRadius = 0.085f,
+        armorPiercing = true,
+        supportsTargeting = true
     );
 
     val hasChillSynergy: Boolean
@@ -139,6 +201,37 @@ enum class TowerType(
             3 -> TowerUpgradeTier(3, "Twin Siege Battery", "Expanded AoE bombardment", "Armored bunker & twin heavy barrels")
             else -> TowerUpgradeTier(4, "Dragonfire Citadel", "Massive blast, +35% Chill dmg", "Gilded fortress & molten exhaust vents")
         }
+
+        PYRE -> when (level.coerceIn(1, MAX_LEVEL)) {
+            1 -> TowerUpgradeTier(1, "Ember Brazier", "Ignites foes & melts 4 armor", "Bronze fire bowl & cinder orb")
+            2 -> TowerUpgradeTier(2, "Alchemist Furnace", "Stronger burn, melts 6 armor", "Iron-banded kiln & twin vents")
+            3 -> TowerUpgradeTier(3, "Solar Obelisk", "Blazing AoE, melts 8 armor", "Gilded sun spire & flame halo")
+            else -> TowerUpgradeTier(4, "Phoenix Crucible", "Infernal sear, melts 11 armor", "Crown furnace & orbiting flames")
+        }
+    }
+
+    fun burnDpsAt(level: Int): Float = when {
+        this != PYRE -> 0f
+        level <= 1 -> 12f
+        level == 2 -> 20f
+        level == 3 -> 32f
+        else -> 48f
+    }
+
+    fun burnDurationAt(level: Int): Float = when {
+        this != PYRE -> 0f
+        level <= 1 -> 3.5f
+        level == 2 -> 4.0f
+        level == 3 -> 4.5f
+        else -> 5.0f
+    }
+
+    fun armorShredAt(level: Int): Float = when {
+        this != PYRE -> 0f
+        level <= 1 -> 4f
+        level == 2 -> 6f
+        level == 3 -> 8f
+        else -> 11f
     }
 
     fun damageAt(level: Int): Float = when (level) {
@@ -332,7 +425,8 @@ data class RoundWaveSpec(
     val troops: List<TroopType>,
     val hpMultiplier: Float,
     val spawnIntervalSeconds: Float,
-    val isOvertime: Boolean = false
+    val isOvertime: Boolean = false,
+    val hasBoss: Boolean = false
 )
 
 object GameCatalog {
@@ -407,7 +501,8 @@ object GameCatalog {
                     TroopType.WOLF_RIDER
                 ),
                 hpMultiplier = 1.32f,
-                spawnIntervalSeconds = 0.70f
+                spawnIntervalSeconds = 0.70f,
+                hasBoss = true
             )
 
             6 -> RoundWaveSpec(
@@ -486,7 +581,8 @@ object GameCatalog {
                     TroopType.WOLF_RIDER
                 ),
                 hpMultiplier = 1.96f,
-                spawnIntervalSeconds = 0.52f
+                spawnIntervalSeconds = 0.52f,
+                hasBoss = true
             )
 
             else -> {
@@ -510,7 +606,8 @@ object GameCatalog {
                     troops = troops,
                     hpMultiplier = 2.00f + overtimeTier * 0.24f,
                     spawnIntervalSeconds = (0.50f - (overtimeTier - 1) * 0.025f).coerceAtLeast(0.30f),
-                    isOvertime = true
+                    isOvertime = true,
+                    hasBoss = true
                 )
             }
         }

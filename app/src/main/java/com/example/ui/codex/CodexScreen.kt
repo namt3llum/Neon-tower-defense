@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -46,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.game.model.ArenaMapLayout
+import com.example.game.model.CommanderPower
 import com.example.game.model.GameCatalog
 import com.example.game.model.TowerType
 import com.example.game.model.TroopType
@@ -62,6 +66,8 @@ import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianNight
 import com.example.ui.theme.OnGoldDark
 import com.example.ui.theme.ParchmentInk
+import com.example.ui.theme.PyreEmberGlow
+import com.example.ui.theme.PyreFlame
 import com.example.ui.theme.RoyalAzure
 import com.example.ui.theme.RoyalAzureGlow
 import com.example.ui.theme.SlateBorder
@@ -226,6 +232,28 @@ fun CodexScreen(
                                 )
                             )
                         }
+                        item(key = "rules_powers_bosses") {
+                            val overchargePct = ((ArenaMapLayout.OVERCHARGE_SPEED_MULTIPLIER - 1f) * 100).toInt()
+                            val overchargeDur = CommanderPower.OVERCHARGE.durationSeconds.toInt()
+                            val overchargeCd = CommanderPower.OVERCHARGE.cooldownSeconds.toInt()
+                            val warCryPct = ((ArenaMapLayout.WAR_CRY_SPEED_MULTIPLIER - 1f) * 100).toInt()
+                            val warCryDur = CommanderPower.WAR_CRY.durationSeconds.toInt()
+                            val warCryCd = CommanderPower.WAR_CRY.cooldownSeconds.toInt()
+                            val shredMin = TowerType.PYRE.armorShredAt(1).toInt()
+                            val shredMax = TowerType.PYRE.armorShredAt(TowerType.MAX_LEVEL).toInt()
+                            RuleCodexCard(
+                                icon = Icons.Filled.Whatshot,
+                                accent = PyreFlame,
+                                title = "Commander Powers & Boss Waves",
+                                subtitle = "Active Abilities, Armor Melt & Champions",
+                                description = "Trigger Overcharge (+${overchargePct}% tower fire rate for ${overchargeDur}s, ${overchargeCd}s CD) to repel heavy pushes, or War Cry (+${warCryPct}% speed for your summoned troops for ${warCryDur}s, ${warCryCd}s CD) to overwhelm your rival. Pyre Armor Melt strips -${shredMin} to -${shredMax} armor while burning targets so Archers and Bombards shred tanks. Crowned Boss Champions march on R5, R10, and Overtime (R11+) with ${"%.2f".format(ArenaMapLayout.BOSS_HP_MULTIPLIER)}x HP, 2x kill bounty, and +1 gate damage.",
+                                badges = listOf(
+                                    "OVERCHARGE" to "+${overchargePct}% / ${overchargeDur}s",
+                                    "WAR CRY" to "+${warCryPct}% / ${warCryDur}s",
+                                    "BOSSES" to "R5, R10, R11+"
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -257,6 +285,7 @@ private fun CodexTabButton(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TowerCodexCard(tower: TowerType) {
     val accent = tower.accentColor()
@@ -442,11 +471,22 @@ private fun TowerCodexCard(tower: TowerType) {
             }
 
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (tower.splashRadius > 0f) {
                     val s1 = (tower.splashRadiusAt(1) * 100).toInt()
                     val sMax = (tower.splashRadiusAt(TowerType.MAX_LEVEL) * 100).toInt()
                     CodexStatBadge("SPLASH", "$s1→$sMax AoE", BombardEmber)
+                }
+                if (tower.burnDpsAt(1) > 0f) {
+                    val burnLv1 = tower.burnDpsAt(1).toInt()
+                    val burnLvMax = tower.burnDpsAt(TowerType.MAX_LEVEL).toInt()
+                    val shredLv1 = tower.armorShredAt(1).toInt()
+                    val shredLvMax = tower.armorShredAt(TowerType.MAX_LEVEL).toInt()
+                    CodexStatBadge("BURN", "$burnLv1→$burnLvMax/s", PyreFlame)
+                    CodexStatBadge("MELT", "-$shredLv1→-$shredLvMax Arm", PyreEmberGlow)
                 }
                 if (tower.volleyTargetsAt(TowerType.MAX_LEVEL) > 1) {
                     CodexStatBadge("VOLLEY", "2 Bolts (Lv.3+)", SovereignGoldBright)
@@ -571,6 +611,7 @@ private fun TroopCodexCard(troop: TroopType) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RuleCodexCard(
     icon: ImageVector,
@@ -611,7 +652,10 @@ private fun RuleCodexCard(
             Spacer(Modifier.height(10.dp))
             Text(text = description, style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 badges.forEach { (label, value) ->
                     CodexStatBadge(label = label, value = value, color = accent)
                 }

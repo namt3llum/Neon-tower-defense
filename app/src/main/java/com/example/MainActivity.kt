@@ -46,6 +46,7 @@ import com.example.audio.AudioSettings
 import com.example.audio.BastionAudioManager
 import com.example.data.BastionDatabase
 import com.example.data.MatchRepository
+import com.example.game.model.BattleMap
 import com.example.ui.BastionViewModel
 import com.example.ui.battle.BattleScreen
 import com.example.ui.chronicle.ChronicleScreen
@@ -99,6 +100,7 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
     val audioSettings by viewModel.audioSettings.collectAsStateWithLifecycle()
     val careerStats by viewModel.careerStats.collectAsStateWithLifecycle()
     val matchHistory by viewModel.matchHistory.collectAsStateWithLifecycle()
+    val selectedMap by viewModel.selectedMap.collectAsStateWithLifecycle()
     var activeTab by rememberSaveable { mutableStateOf(HomeTab.WAR_ROOM) }
 
     // Auto-pause any active unfinished battle and manage procedural audio on background/foreground
@@ -135,6 +137,7 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
             onSellTower = viewModel::sellSelectedTower,
             onCycleTargeting = viewModel::cycleSelectedTowerTargeting,
             onSummonTroop = viewModel::summonTroop,
+            onActivatePower = viewModel::activatePower,
             onToggleSpeed = viewModel::toggleSpeed,
             onSetPaused = viewModel::setPaused,
             onRestart = viewModel::restartMatch,
@@ -179,10 +182,12 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
                     activeTab = activeTab,
                     careerStats = careerStats,
                     matchHistory = matchHistory,
+                    selectedMap = selectedMap,
+                    onSelectMap = viewModel::selectMap,
                     audioSettings = audioSettings,
                     onToggleMusic = viewModel::toggleMusic,
                     onToggleSfx = viewModel::toggleSfx,
-                    onStartMatch = viewModel::startMatch,
+                    onStartMatch = { difficulty -> viewModel.startMatch(difficulty) },
                     onClearHistory = viewModel::clearHistory,
                     modifier = Modifier.weight(1f)
                 )
@@ -221,10 +226,12 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
                     activeTab = activeTab,
                     careerStats = careerStats,
                     matchHistory = matchHistory,
+                    selectedMap = selectedMap,
+                    onSelectMap = viewModel::selectMap,
                     audioSettings = audioSettings,
                     onToggleMusic = viewModel::toggleMusic,
                     onToggleSfx = viewModel::toggleSfx,
-                    onStartMatch = viewModel::startMatch,
+                    onStartMatch = { difficulty -> viewModel.startMatch(difficulty) },
                     onClearHistory = viewModel::clearHistory,
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -238,6 +245,8 @@ private fun HomeTabContent(
     activeTab: HomeTab,
     careerStats: com.example.data.CareerStats,
     matchHistory: List<com.example.data.MatchRecordEntity>,
+    selectedMap: BattleMap,
+    onSelectMap: (BattleMap) -> Unit,
     audioSettings: AudioSettings,
     onToggleMusic: () -> Unit,
     onToggleSfx: () -> Unit,
@@ -250,6 +259,8 @@ private fun HomeTabContent(
             careerStats = careerStats,
             onStartMatch = onStartMatch,
             modifier = modifier,
+            selectedMap = selectedMap,
+            onSelectMap = onSelectMap,
             audioSettings = audioSettings,
             onToggleMusic = onToggleMusic,
             onToggleSfx = onToggleSfx

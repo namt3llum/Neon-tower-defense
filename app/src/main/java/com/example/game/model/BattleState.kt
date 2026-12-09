@@ -7,7 +7,8 @@ data class Vec2(val x: Float, val y: Float) {
 }
 
 /**
- * Symmetrical S-curve battlefield geometry shared by both kingdoms in normalized [0..1] space.
+ * Symmetrical battlefield geometry shared by both kingdoms in normalized [0..1] space across
+ * all selectable [BattleMap] layouts.
  * Using normalized space ensures identical fairness and responsive rendering on phones, foldables, and tablets.
  */
 object ArenaMapLayout {
@@ -24,77 +25,169 @@ object ArenaMapLayout {
     const val NEUTRAL_WAVE_SECONDS = WAVE_INTERVAL_SECONDS
     const val SUMMON_MIN_SPAWN_SPACING_SECONDS = 0.35f
     const val CHILL_SYNERGY_MULTIPLIER = 1.20f
+    const val OVERCHARGE_SPEED_MULTIPLIER = 1.45f
+    const val WAR_CRY_SPEED_MULTIPLIER = 1.35f
+    const val BOSS_HP_MULTIPLIER = 1.55f
     const val MAX_TOWER_PLOTS = 8
 
-    val pathPoints: List<Vec2> = listOf(
-        Vec2(0.05f, 0.24f),
-        Vec2(0.28f, 0.24f),
-        Vec2(0.32f, 0.29f),
-        Vec2(0.32f, 0.72f),
-        Vec2(0.37f, 0.78f),
-        Vec2(0.60f, 0.78f),
-        Vec2(0.65f, 0.71f),
-        Vec2(0.65f, 0.29f),
-        Vec2(0.70f, 0.24f),
-        Vec2(0.92f, 0.24f)
-    )
+    private class MapGeometry(
+        val pathPoints: List<Vec2>,
+        val buildPlots: List<Vec2>
+    ) {
+        val spawnGate: Vec2 = pathPoints.first()
+        val castleGate: Vec2 = pathPoints.last()
+        val cumulativeLengths: FloatArray
+        val totalPathLength: Float
 
-    val spawnGate: Vec2 = pathPoints.first()
-    val castleGate: Vec2 = pathPoints.last()
-
-    // 8 balanced tactical build plots tucked along the S-curve bends so every tower covers generous road arcs.
-    val buildPlots: List<Vec2> = listOf(
-        Vec2(0.18f, 0.42f),  // 0: Upper-left pocket (entry straight + left vertical)
-        Vec2(0.485f, 0.25f), // 1: Upper-center island (left + right verticals)
-        Vec2(0.485f, 0.54f), // 2: Lower-center island (triple-bend choke)
-        Vec2(0.19f, 0.72f),  // 3: Lower-left flank (left vertical + bottom-left bend)
-        Vec2(0.79f, 0.44f),  // 4: Upper-right pocket (right vertical + exit straight)
-        Vec2(0.78f, 0.72f),  // 5: Lower-right flank (right vertical + bottom-right bend)
-        Vec2(0.485f, 0.89f), // 6: South bastion (full bottom straight + both lower bends)
-        Vec2(0.80f, 0.11f)   // 7: Keep watchpoint (final approach to castle gate)
-    )
-
-    private val cumulativeLengths: FloatArray
-    val totalPathLength: Float
-
-    init {
-        val lengths = FloatArray(pathPoints.size)
-        var acc = 0f
-        for (i in 1 until pathPoints.size) {
-            acc += pathPoints[i - 1].distanceTo(pathPoints[i])
-            lengths[i] = acc
-        }
-        cumulativeLengths = lengths
-        totalPathLength = acc
-    }
-
-    fun samplePosition(progress: Float): Vec2 {
-        val clamped = progress.coerceIn(0f, 1f)
-        val targetDist = clamped * totalPathLength
-        for (i in 1 until pathPoints.size) {
-            if (targetDist <= cumulativeLengths[i] || i == pathPoints.lastIndex) {
-                val segStart = cumulativeLengths[i - 1]
-                val segLen = (cumulativeLengths[i] - segStart).coerceAtLeast(0.0001f)
-                val t = ((targetDist - segStart) / segLen).coerceIn(0f, 1f)
-                val a = pathPoints[i - 1]
-                val b = pathPoints[i]
-                return Vec2(
-                    x = a.x + (b.x - a.x) * t,
-                    y = a.y + (b.y - a.y) * t
-                )
+        init {
+            val lengths = FloatArray(pathPoints.size)
+            var acc = 0f
+            for (i in 1 until pathPoints.size) {
+                acc += pathPoints[i - 1].distanceTo(pathPoints[i])
+                lengths[i] = acc
             }
+            cumulativeLengths = lengths
+            totalPathLength = acc
         }
-        return pathPoints.last()
+
+        fun samplePosition(progress: Float): Vec2 {
+            val clamped = progress.coerceIn(0f, 1f)
+            val targetDist = clamped * totalPathLength
+            for (i in 1 until pathPoints.size) {
+                if (targetDist <= cumulativeLengths[i] || i == pathPoints.lastIndex) {
+                    val segStart = cumulativeLengths[i - 1]
+                    val segLen = (cumulativeLengths[i] - segStart).coerceAtLeast(0.0001f)
+                    val t = ((targetDist - segStart) / segLen).coerceIn(0f, 1f)
+                    val a = pathPoints[i - 1]
+                    val b = pathPoints[i]
+                    return Vec2(
+                        x = a.x + (b.x - a.x) * t,
+                        y = a.y + (b.y - a.y) * t
+                    )
+                }
+            }
+            return pathPoints.last()
+        }
     }
+
+    private val geometries: Map<BattleMap, MapGeometry> = mapOf(
+        // Classic winding S-curve highway (preserved verbatim for backwards compatibility)
+        BattleMap.KINGSROAD_CROSSING to MapGeometry(
+            pathPoints = listOf(
+                Vec2(0.05f, 0.24f),
+                Vec2(0.28f, 0.24f),
+                Vec2(0.32f, 0.29f),
+                Vec2(0.32f, 0.72f),
+                Vec2(0.37f, 0.78f),
+                Vec2(0.60f, 0.78f),
+                Vec2(0.65f, 0.71f),
+                Vec2(0.65f, 0.29f),
+                Vec2(0.70f, 0.24f),
+                Vec2(0.92f, 0.24f)
+            ),
+            buildPlots = listOf(
+                Vec2(0.18f, 0.42f),  // 0: Upper-left pocket (entry straight + left vertical)
+                Vec2(0.485f, 0.25f), // 1: Upper-center island (left + right verticals)
+                Vec2(0.485f, 0.54f), // 2: Lower-center island (triple-bend choke)
+                Vec2(0.19f, 0.72f),  // 3: Lower-left flank (left vertical + bottom-left bend)
+                Vec2(0.79f, 0.44f),  // 4: Upper-right pocket (right vertical + exit straight)
+                Vec2(0.78f, 0.72f),  // 5: Lower-right flank (right vertical + bottom-right bend)
+                Vec2(0.485f, 0.89f), // 6: South bastion (full bottom straight + both lower bends)
+                Vec2(0.80f, 0.11f)   // 7: Keep watchpoint (final approach to castle gate)
+            )
+        ),
+
+        // Long double-hairpin switchback (~2.31 normalized length) rewarding AoE Frost, Pyre & Bombard killboxes
+        BattleMap.TWIN_SWITCHBACK to MapGeometry(
+            pathPoints = listOf(
+                Vec2(0.05f, 0.20f),
+                Vec2(0.68f, 0.20f),
+                Vec2(0.73f, 0.25f),
+                Vec2(0.73f, 0.45f),
+                Vec2(0.68f, 0.50f),
+                Vec2(0.30f, 0.50f),
+                Vec2(0.25f, 0.55f),
+                Vec2(0.25f, 0.75f),
+                Vec2(0.30f, 0.80f),
+                Vec2(0.92f, 0.80f)
+            ),
+            buildPlots = listOf(
+                Vec2(0.35f, 0.35f),  // 0: Upper-west killbox (top + middle legs)
+                Vec2(0.58f, 0.35f),  // 1: Upper-east hairpin pocket (prime triple-leg choke)
+                Vec2(0.40f, 0.65f),  // 2: Lower-west hairpin pocket (prime triple-leg choke)
+                Vec2(0.63f, 0.65f),  // 3: Lower-east killbox (middle + bottom legs)
+                Vec2(0.14f, 0.35f),  // 4: Northwest flank (entry lane + west turn)
+                Vec2(0.13f, 0.66f),  // 5: Southwest flank (lower hairpin outer rim)
+                Vec2(0.85f, 0.35f),  // 6: Northeast flank (upper hairpin outer rim)
+                Vec2(0.84f, 0.65f)   // 7: Southeast bastion (final approach to castle gate)
+            )
+        ),
+
+        // Shorter high-tempo siege lane (~1.50 normalized length) sweeping around a central fortified choke island
+        BattleMap.CITADEL_GAUNTLET to MapGeometry(
+            pathPoints = listOf(
+                Vec2(0.05f, 0.60f),
+                Vec2(0.22f, 0.60f),
+                Vec2(0.27f, 0.54f),
+                Vec2(0.27f, 0.27f),
+                Vec2(0.33f, 0.22f),
+                Vec2(0.65f, 0.22f),
+                Vec2(0.71f, 0.27f),
+                Vec2(0.71f, 0.54f),
+                Vec2(0.76f, 0.60f),
+                Vec2(0.92f, 0.60f)
+            ),
+            buildPlots = listOf(
+                Vec2(0.49f, 0.365f), // 0: Central Citadel Crown (prime central choke island)
+                Vec2(0.39f, 0.57f),  // 1: Central Island Southwest Bastion
+                Vec2(0.59f, 0.57f),  // 2: Central Island Southeast Bastion
+                Vec2(0.15f, 0.39f),  // 3: West Rampart (entry + west climb)
+                Vec2(0.83f, 0.39f),  // 4: East Rampart (east descent + castle straight)
+                Vec2(0.49f, 0.11f),  // 5: North Overlook (upper bridge)
+                Vec2(0.17f, 0.74f),  // 6: Southwest Gatehouse (entry lane)
+                Vec2(0.81f, 0.74f)   // 7: Southeast Keep Watch (final castle approach)
+            )
+        )
+    )
+
+    private fun geometryOf(map: BattleMap): MapGeometry =
+        geometries.getValue(map)
+
+    // Backwards-compatible Kingsroad Crossing delegates
+    val pathPoints: List<Vec2> get() = pathPoints(BattleMap.KINGSROAD_CROSSING)
+    val spawnGate: Vec2 get() = spawnGate(BattleMap.KINGSROAD_CROSSING)
+    val castleGate: Vec2 get() = castleGate(BattleMap.KINGSROAD_CROSSING)
+    val buildPlots: List<Vec2> get() = buildPlots(BattleMap.KINGSROAD_CROSSING)
+    val totalPathLength: Float get() = totalPathLength(BattleMap.KINGSROAD_CROSSING)
+
+    fun pathPoints(map: BattleMap): List<Vec2> = geometryOf(map).pathPoints
+    fun buildPlots(map: BattleMap): List<Vec2> = geometryOf(map).buildPlots
+    fun spawnGate(map: BattleMap): Vec2 = geometryOf(map).spawnGate
+    fun castleGate(map: BattleMap): Vec2 = geometryOf(map).castleGate
+    fun totalPathLength(map: BattleMap): Float = geometryOf(map).totalPathLength
 
     /**
-     * Returns a unit direction vector tangent to the S-curve road at [progress],
+     * Converts base troop progress speed into consistent world-distance traversal across maps:
+     * longer maps take proportionally longer to traverse; shorter maps are faster and higher-tempo.
+     */
+    fun pathSpeedScale(map: BattleMap): Float =
+        if (map == BattleMap.KINGSROAD_CROSSING) {
+            1f
+        } else {
+            totalPathLength(BattleMap.KINGSROAD_CROSSING) / totalPathLength(map)
+        }
+
+    fun samplePosition(progress: Float, map: BattleMap = BattleMap.KINGSROAD_CROSSING): Vec2 =
+        geometryOf(map).samplePosition(progress)
+
+    /**
+     * Returns a unit direction vector tangent to the road at [progress] on [map],
      * smoothed across corners via a short look-behind/look-ahead chord so marching models turn fluidly.
      */
-    fun sampleDirection(progress: Float): Vec2 {
+    fun sampleDirection(progress: Float, map: BattleMap = BattleMap.KINGSROAD_CROSSING): Vec2 {
         val delta = 0.014f
-        val p0 = samplePosition((progress - delta).coerceIn(0f, 1f))
-        val p1 = samplePosition((progress + delta).coerceIn(0f, 1f))
+        val p0 = samplePosition((progress - delta).coerceIn(0f, 1f), map)
+        val p1 = samplePosition((progress + delta).coerceIn(0f, 1f), map)
         val dx = p1.x - p0.x
         val dy = p1.y - p0.y
         val len = hypot(dx, dy)
@@ -111,7 +204,8 @@ data class TowerEntity(
     val aimAngleRadians: Float = 0f,
     val firePulse: Float = 0f,
     val upgradeFlash: Float = 0f,
-    val totalKills: Int = 0
+    val totalKills: Int = 0,
+    val totalDamageDealt: Float = 0f
 )
 
 data class TroopEntity(
@@ -124,17 +218,28 @@ data class TroopEntity(
     val slowTimer: Float = 0f,
     val isNeutralWave: Boolean = false,
     val hitFlashTimer: Float = 0f,
-    val walkPhase: Float = 0f
+    val walkPhase: Float = 0f,
+    val burnDps: Float = 0f,
+    val burnTimer: Float = 0f,
+    val burnSourceSlot: Int = -1,
+    val armorShred: Float = 0f,
+    val isBoss: Boolean = false
 ) {
-    val position: Vec2 get() = ArenaMapLayout.samplePosition(progress)
+    val position: Vec2 get() = ArenaMapLayout.samplePosition(progress, BattleMap.KINGSROAD_CROSSING)
+    fun position(map: BattleMap): Vec2 = ArenaMapLayout.samplePosition(progress, map)
     val isSlowed: Boolean get() = slowTimer > 0f && slowFactor < 0.99f
+    val isBurning: Boolean get() = burnTimer > 0f && burnDps > 0f
+    val effectiveArmor: Float get() = (type.armor - if (isBurning) armorShred else 0f).coerceAtLeast(0f)
+    val killBounty: Int get() = if (isBoss) type.killBounty * 2 else type.killBounty
+    val castleDamage: Int get() = if (isBoss) type.castleDamage + 1 else type.castleDamage
 }
 
 data class PendingSpawn(
     val troopType: TroopType,
     val delayRemaining: Float,
     val isNeutralWave: Boolean,
-    val hpMultiplier: Float = 1f
+    val hpMultiplier: Float = 1f,
+    val isBoss: Boolean = false
 )
 
 data class ProjectileEntity(
@@ -152,7 +257,10 @@ data class ProjectileEntity(
     val slowFactor: Float,
     val slowDuration: Float,
     val chainCount: Int,
-    val armorPiercing: Boolean
+    val armorPiercing: Boolean,
+    val burnDps: Float = 0f,
+    val burnDuration: Float = 0f,
+    val armorShred: Float = 0f
 )
 
 enum class EffectKind {
@@ -160,6 +268,10 @@ enum class EffectKind {
     ARCANE_CHAIN,
     FROST_NOVA,
     BOMBARD_BLAST,
+    PYRE_FLARE,
+    OVERCHARGE_PULSE,
+    WAR_CRY_BURST,
+    DEATH_BURST,
     TOWER_UPGRADE,
     GOLD_BOUNTY,
     INCOME_PAYOUT,
@@ -202,7 +314,11 @@ data class KingdomState(
     val totalPassiveGoldEarned: Int = 0,
     val totalBountyGoldEarned: Int = 0,
     val totalTroopsKilled: Int = 0,
-    val peakIncome: Int = baseIncomePerTick + summonedIncomeBonus
+    val peakIncome: Int = baseIncomePerTick + summonedIncomeBonus,
+    val overchargeTimer: Float = 0f,
+    val overchargeCooldown: Float = 0f,
+    val warCryCooldown: Float = 0f,
+    val frenziedSummonsTimer: Float = 0f
 ) {
     val incomePerTick: Int get() = (baseIncomePerTick + summonedIncomeBonus).coerceAtMost(ArenaMapLayout.MAX_PASSIVE_INCOME)
     val isAtMaxIncome: Boolean get() = incomePerTick >= ArenaMapLayout.MAX_PASSIVE_INCOME
@@ -210,6 +326,15 @@ data class KingdomState(
     val activeSummonedCount: Int get() = troops.count { !it.isNeutralWave }
     val queuedStandardWaveCount: Int get() = pendingSpawns.count { it.isNeutralWave }
     val queuedSummonedCount: Int get() = pendingSpawns.count { !it.isNeutralWave }
+    val isOvercharged: Boolean get() = overchargeTimer > 0f
+    val isSummonsFrenzied: Boolean get() = frenziedSummonsTimer > 0f
+
+    fun powerCooldownRemaining(power: CommanderPower): Float = when (power) {
+        CommanderPower.OVERCHARGE -> overchargeCooldown
+        CommanderPower.WAR_CRY -> warCryCooldown
+    }
+
+    fun isPowerReady(power: CommanderPower): Boolean = powerCooldownRemaining(power) <= 0f
 }
 
 enum class MatchOutcome {
@@ -230,7 +355,8 @@ data class MatchSummary(
     val playerTowersBuilt: Int,
     val playerPassiveGold: Int = 0,
     val playerBountyGold: Int = 0,
-    val playerTroopsKilled: Int = 0
+    val playerTroopsKilled: Int = 0,
+    val map: BattleMap = BattleMap.KINGSROAD_CROSSING
 ) {
     val isVictory: Boolean get() = outcome == MatchOutcome.VICTORY
     val playerWon: Boolean get() = outcome == MatchOutcome.VICTORY
@@ -261,7 +387,8 @@ data class BattleState(
     val isPaused: Boolean = false,
     val selectedPlotIndex: Int? = null,
     val previewTowerType: TowerType? = null,
-    val matchSummary: MatchSummary? = null
+    val matchSummary: MatchSummary? = null,
+    val map: BattleMap = BattleMap.KINGSROAD_CROSSING
 ) {
     val isFinished: Boolean get() = matchSummary != null
     val waveNumber: Int get() = maxOf(1, currentRound)

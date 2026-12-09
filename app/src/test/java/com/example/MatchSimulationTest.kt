@@ -7,6 +7,8 @@ import com.example.game.engine.MatchSimulation
 import com.example.game.engine.TacticalAiCommander
 import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
+import com.example.game.model.BattleMap
+import com.example.game.model.CommanderPower
 import com.example.game.model.EffectKind
 import com.example.game.model.GameCatalog
 import com.example.game.model.MatchOutcome
@@ -17,11 +19,13 @@ import com.example.game.model.TowerEntity
 import com.example.game.model.TowerType
 import com.example.game.model.TroopEntity
 import com.example.game.model.TroopType
+import com.example.game.model.Vec2
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.hypot
 import kotlin.random.Random
 
 class MatchSimulationTest {
@@ -716,5 +720,550 @@ class MatchSimulationTest {
         cappedState = sim.applyCommand(cappedState, MatchCommand.SummonTroop(Side.PLAYER, TroopType.GOBLIN_RAIDER))
         assertEquals(ArenaMapLayout.MAX_PASSIVE_INCOME, cappedState.player.incomePerTick)
         assertEquals(rivalPressureBefore + 1, cappedState.rival.troops.size + cappedState.rival.pendingSpawns.size)
+    }
+
+    @Test
+    fun battleMaps_allThreeGeometriesHaveDistinctLengthsValidPlotsAndRoadClearance() {
+        fun pointToSegmentDistance(p: Vec2, a: Vec2, b: Vec2): Float {
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val lenSq = dx * dx + dy * dy
+            if (lenSq < 0.00001f) return p.distanceTo(a)
+            val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq).coerceIn(0f, 1f)
+            return hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t))
+        }
+
+        // Backwards-compatible Kingsroad delegates must match map-parameterized API identically
+        assertEquals(ArenaMapLayout.pathPoints, ArenaMapLayout.pathPoints(BattleMap.KINGSROAD_CROSSING))
+        assertEquals(ArenaMapLayout.buildPlots, ArenaMapLayout.buildPlots(BattleMap.KINGSROAD_CROSSING))
+        assertEquals(ArenaMapLayout.spawnGate, ArenaMapLayout.spawnGate(BattleMap.KINGSROAD_CROSSING))
+        assertEquals(ArenaMapLayout.castleGate, ArenaMapLayout.castleGate(BattleMap.KINGSROAD_CROSSING))
+        assertEquals(
+            ArenaMapLayout.totalPathLength,
+            ArenaMapLayout.totalPathLength(BattleMap.KINGSROAD_CROSSING),
+            0.0001f
+        )
+
+        val kingsroadLen = ArenaMapLayout.totalPathLength(BattleMap.KINGSROAD_CROSSING)
+        val twinLen = ArenaMapLayout.totalPathLength(BattleMap.TWIN_SWITCHBACK)
+        val gauntletLen = ArenaMapLayout.totalPathLength(BattleMap.CITADEL_GAUNTLET)
+
+        assertTrue("Twin Switchback length ($twinLen) must be >= 2.10", twinLen >= 2.10f)
+        assertTrue(
+            "Citadel Gauntlet length ($gauntletLen) must be in 1.42..1.55",
+            gauntletLen in 1.42f..1.55f
+        )
+        assertTrue("Twin Switchback must be longer than Kingsroad", twinLen > kingsroadLen)
+        assertTrue("Kingsroad must be longer than Citadel Gauntlet", kingsroadLen > gauntletLen)
+
+        for (map in BattleMap.entries) {
+            val plots = ArenaMapLayout.buildPlots(map)
+            val path = ArenaMapLayout.pathPoints(map)
+            val spawn = ArenaMapLayout.spawnGate(map)
+            val castle = ArenaMapLayout.castleGate(map)
+            assertEquals("$map must have 8 build plots", ArenaMapLayout.MAX_TOWER_PLOTS, plots.size)
+
+            plots.forEachIndexed { idx, plot ->
+                assertTrue("$map plot $idx x=${plot.x} out of bounds", plot.x in 0.12f..0.88f)
+                assertTrue("$map plot $idx y=${plot.y} out of bounds", plot.y in 0.11f..0.89f)
+                assertTrue(
+                    "$map plot $idx too close to spawn gate",
+                    plot.distanceTo(spawn) >= 0.14f
+                )
+                assertTrue(
+                    "$map plot $idx too close to castle gate",
+                    plot.distanceTo(castle) >= 0.14f
+                )
+
+                val minRoadDist = (1 until path.size).minOf { i ->
+                    pointToSegmentDistance(plot, path[i - 1], path[i])
+                }
+                assertTrue(
+                    "$map plot $idx overlaps road (minRoadDist=$minRoadDist)",
+                    minRoadDist >= 0.085f
+                )
+                val maxAllowedRoadDist = if (map == BattleMap.KINGSROAD_CROSSING) 0.175f else 0.16f
+                assertTrue(
+                    "$map plot $idx too far from road for Frost (minRoadDist=$minRoadDist)",
+                    minRoadDist <= maxAllowedRoadDist
+                )
+            }
+
+            // Ensure no two build plots overlap each other
+            for (i in plots.indices) {
+                for (j in i + 1 until plots.size) {
+                    assertTrue(
+                        "$map plots $i and $j overlap",
+                        plots[i].distanceTo(plots[j]) >= 0.18f
+                    )
+                }
+            }
+
+            // Verify samplePosition and sampleDirection across [0..1]
+            assertEquals(spawn.x, ArenaMapLayout.samplePosition(0f, map).x, 0.001f)
+            assertEquals(castle.x, ArenaMapLayout.samplePosition(1f, map).x, 0.001f)
+            val midDir = ArenaMapLayout.sampleDirection(0.5f, map)
+            assertEquals(1f, hypot(midDir.x, midDir.y), 0.02f)
+        }
+
+        // Verify movement tempo reflects path length: Gauntlet advances progress faster than Twin Switchback
+        val sim = MatchSimulation()
+        val goblin = TroopEntity(id = 1L, type = TroopType.GOBLIN_RAIDER, progress = 0.05f)
+        val afterGauntlet = sim.step(
+            sim.createInitialState(AiDifficulty.EASY, BattleMap.CITADEL_GAUNTLET).let { s ->
+                s.copy(player = s.player.copy(troops = listOf(goblin)))
+            },
+            0.05f,
+            opponentController = null
+        )
+        val afterTwin = sim.step(
+            sim.createInitialState(AiDifficulty.EASY, BattleMap.TWIN_SWITCHBACK).let { s ->
+                s.copy(player = s.player.copy(troops = listOf(goblin)))
+            },
+            0.05f,
+            opponentController = null
+        )
+        assertTrue(
+            "Citadel Gauntlet should be faster tempo than Twin Switchback",
+            afterGauntlet.player.troops.first().progress > afterTwin.player.troops.first().progress
+        )
+    }
+
+    @Test
+    fun pyreTower_ignitesCluster_meltsArmorForArcher_creditsBurnKillAndTotalDamageDealt() {
+        val sim = MatchSimulation()
+        // Verify catalog values
+        assertEquals(12f, TowerType.PYRE.burnDpsAt(1), 0.001f)
+        assertEquals(20f, TowerType.PYRE.burnDpsAt(2), 0.001f)
+        assertEquals(32f, TowerType.PYRE.burnDpsAt(3), 0.001f)
+        assertEquals(48f, TowerType.PYRE.burnDpsAt(4), 0.001f)
+        assertEquals(3.5f, TowerType.PYRE.burnDurationAt(1), 0.001f)
+        assertEquals(5.0f, TowerType.PYRE.burnDurationAt(4), 0.001f)
+        assertEquals(4f, TowerType.PYRE.armorShredAt(1), 0.001f)
+        assertEquals(11f, TowerType.PYRE.armorShredAt(4), 0.001f)
+        assertEquals(0f, TowerType.ARCHER.burnDpsAt(4), 0.001f)
+        assertEquals(0f, TowerType.ARCHER.armorShredAt(4), 0.001f)
+
+        // 1. Pyre impact splashes burn & emits PYRE_FLARE, reducing effectiveArmor
+        val base = sim.createInitialState(AiDifficulty.EASY)
+        val golem1 = TroopEntity(id = 1001L, type = TroopType.RUNE_GOLEM, progress = 0.30f, hp = 290f, maxHp = 290f)
+        val golem2 = TroopEntity(id = 1002L, type = TroopType.RUNE_GOLEM, progress = 0.31f, hp = 290f, maxHp = 290f)
+        val pyreTower = TowerEntity(slotIndex = 2, type = TowerType.PYRE, level = 1, cooldownRemaining = 5f)
+        val fireball = ProjectileEntity(
+            id = 1003L,
+            sourceTowerType = TowerType.PYRE,
+            sourceSlotIndex = 2,
+            towerLevel = 1,
+            from = golem1.position,
+            current = golem1.position,
+            targetTroopId = golem1.id,
+            lastKnownTargetPos = golem1.position,
+            damage = TowerType.PYRE.damageAt(1),
+            speed = 0.78f,
+            splashRadius = TowerType.PYRE.splashRadiusAt(1),
+            slowFactor = 1f,
+            slowDuration = 0f,
+            chainCount = 0,
+            armorPiercing = true,
+            burnDps = TowerType.PYRE.burnDpsAt(1),
+            burnDuration = TowerType.PYRE.burnDurationAt(1),
+            armorShred = TowerType.PYRE.armorShredAt(1)
+        )
+
+        val afterImpact = sim.step(
+            base.copy(
+                player = base.player.copy(
+                    towers = mapOf(2 to pyreTower),
+                    troops = listOf(golem1, golem2),
+                    projectiles = listOf(fireball)
+                )
+            ),
+            0.05f,
+            opponentController = null
+        )
+        assertTrue(afterImpact.player.effects.any { it.kind == EffectKind.PYRE_FLARE })
+        assertEquals(2, afterImpact.player.troops.size)
+        for (g in afterImpact.player.troops) {
+            assertTrue("Both clustered golems should be burning", g.isBurning)
+            assertEquals(12f, g.burnDps, 0.001f)
+            assertEquals(6f, g.effectiveArmor, 0.001f) // 10 base armor - 4 Lv1 shred
+            assertEquals(290f - 18f, g.hp, 0.05f)
+        }
+        assertEquals(36f, afterImpact.player.towers[2]!!.totalDamageDealt, 0.05f)
+
+        // 2. Armor melt amplifies Archer physical hit on Rune Golem (15 - 6 = 9 vs 15 - 10 = 5)
+        fun archerHitDamageOnGolem(burning: Boolean): Float {
+            val target = TroopEntity(
+                id = 1100L,
+                type = TroopType.RUNE_GOLEM,
+                progress = 0.30f,
+                hp = 290f,
+                maxHp = 290f,
+                burnDps = if (burning) 12f else 0f,
+                burnTimer = if (burning) 3.0f else 0f,
+                burnSourceSlot = if (burning) 1 else -1,
+                armorShred = if (burning) 4f else 0f
+            )
+            val pos = target.position
+            val arrow = ProjectileEntity(
+                id = 1101L,
+                sourceTowerType = TowerType.ARCHER,
+                sourceSlotIndex = 2,
+                from = pos,
+                current = pos,
+                targetTroopId = target.id,
+                lastKnownTargetPos = pos,
+                damage = TowerType.ARCHER.damageAt(1),
+                speed = 1f,
+                splashRadius = 0f,
+                slowFactor = 1f,
+                slowDuration = 0f,
+                chainCount = 0,
+                armorPiercing = false
+            )
+            val archer = TowerEntity(slotIndex = 2, type = TowerType.ARCHER, level = 1, cooldownRemaining = 5f)
+            val stepped = sim.step(
+                base.copy(
+                    player = base.player.copy(
+                        towers = mapOf(2 to archer),
+                        troops = listOf(target),
+                        projectiles = listOf(arrow)
+                    )
+                ),
+                0.05f,
+                opponentController = null
+            )
+            return stepped.player.towers[2]!!.totalDamageDealt
+        }
+
+        val unmeltedArcherDmg = archerHitDamageOnGolem(burning = false)
+        val meltedArcherDmg = archerHitDamageOnGolem(burning = true)
+        assertEquals(5f, unmeltedArcherDmg, 0.05f)
+        assertEquals(9f, meltedArcherDmg, 0.05f)
+        assertTrue("Pyre armor melt must significantly amplify Archer damage", meltedArcherDmg > unmeltedArcherDmg)
+
+        // 3. Weaker Lv1 burn must NOT downgrade stronger Lv4 burn DPS or shred
+        val strongBurningGolem = TroopEntity(
+            id = 1200L,
+            type = TroopType.RUNE_GOLEM,
+            progress = 0.30f,
+            hp = 290f,
+            maxHp = 290f,
+            burnDps = TowerType.PYRE.burnDpsAt(4),
+            burnTimer = 2.0f,
+            burnSourceSlot = 1,
+            armorShred = TowerType.PYRE.armorShredAt(4)
+        )
+        val weakFireball = fireball.copy(
+            id = 1201L,
+            targetTroopId = strongBurningGolem.id,
+            from = strongBurningGolem.position,
+            current = strongBurningGolem.position,
+            lastKnownTargetPos = strongBurningGolem.position
+        )
+        val afterWeakHit = sim.step(
+            base.copy(
+                player = base.player.copy(
+                    towers = mapOf(1 to TowerEntity(1, TowerType.PYRE, 4, cooldownRemaining = 5f), 2 to pyreTower),
+                    troops = listOf(strongBurningGolem),
+                    projectiles = listOf(weakFireball)
+                )
+            ),
+            0.05f,
+            opponentController = null
+        )
+        val survivingGolem = afterWeakHit.player.troops.first()
+        assertEquals(TowerType.PYRE.burnDpsAt(4), survivingGolem.burnDps, 0.001f)
+        assertEquals(TowerType.PYRE.armorShredAt(4), survivingGolem.armorShred, 0.001f)
+        assertEquals(1, survivingGolem.burnSourceSlot)
+
+        // 4. Burn DoT ticks kill enemy cleanly, credit owning Pyre slot kills/damage/bounty, and emit DEATH_BURST
+        val doomedGoblin = TroopEntity(
+            id = 1300L,
+            type = TroopType.GOBLIN_RAIDER,
+            progress = 0.30f,
+            hp = 10f,
+            maxHp = 48f,
+            burnDps = 20f,
+            burnTimer = 2.0f,
+            burnSourceSlot = 2,
+            armorShred = 6f
+        )
+        var burnState = base.copy(
+            player = base.player.copy(
+                towers = mapOf(2 to pyreTower),
+                troops = listOf(doomedGoblin)
+            )
+        )
+        val goldBefore = burnState.player.gold
+        var sawDeathBurst = false
+        repeat(15) { // 0.75s -> 15 burn damage > 10 hp
+            burnState = sim.step(burnState, 0.05f, opponentController = null)
+            if (burnState.player.effects.any { it.kind == EffectKind.DEATH_BURST }) {
+                sawDeathBurst = true
+            }
+        }
+        assertTrue("Burning goblin should die from DoT", burnState.player.troops.isEmpty())
+        assertEquals(1, burnState.player.towers[2]!!.totalKills)
+        assertEquals(10f, burnState.player.towers[2]!!.totalDamageDealt, 0.05f)
+        assertEquals(goldBefore + TroopType.GOBLIN_RAIDER.killBounty, burnState.player.gold)
+        assertEquals(1, burnState.player.totalTroopsKilled)
+        assertTrue("Troop death must emit DEATH_BURST effect", sawDeathBurst)
+    }
+
+    @Test
+    fun commanderPowerOvercharge_boostsTowerFireRateAndEnforcesCooldown() {
+        val sim = MatchSimulation()
+        val base = sim.createInitialState(AiDifficulty.EASY)
+
+        // Place an Archer on plot 2 and a durable tank staying in range
+        val setup = base.copy(
+            waveTimer = 999f,
+            incomeTimer = 999f,
+            player = base.player.copy(
+                towers = mapOf(2 to TowerEntity(slotIndex = 2, type = TowerType.ARCHER, level = 1)),
+                troops = listOf(
+                    TroopEntity(
+                        id = 2001L,
+                        type = TroopType.SIEGE_RAM,
+                        progress = 0.25f,
+                        hp = 5000f,
+                        maxHp = 5000f
+                    )
+                )
+            )
+        )
+
+        var normalState = setup
+        var overchargedState = sim.applyCommand(
+            setup,
+            MatchCommand.ActivatePower(Side.PLAYER, CommanderPower.OVERCHARGE)
+        )
+
+        assertTrue(overchargedState.player.isOvercharged)
+        assertEquals(CommanderPower.OVERCHARGE.durationSeconds, overchargedState.player.overchargeTimer, 0.001f)
+        assertEquals(CommanderPower.OVERCHARGE.cooldownSeconds, overchargedState.player.overchargeCooldown, 0.001f)
+        assertTrue(overchargedState.player.effects.any { it.kind == EffectKind.OVERCHARGE_PULSE })
+
+        // Re-activating immediately while on cooldown must be a no-op
+        val effectCountBefore = overchargedState.player.effects.size
+        val blockedRepeat = sim.applyCommand(
+            overchargedState,
+            MatchCommand.ActivatePower(Side.PLAYER, CommanderPower.OVERCHARGE)
+        )
+        assertEquals(effectCountBefore, blockedRepeat.player.effects.size)
+
+        // Simulate 6.0 seconds (120 * 0.05s) and compare total damage dealt (proportional to shots fired)
+        repeat(120) {
+            normalState = sim.step(normalState, 0.05f, opponentController = null)
+            overchargedState = sim.step(overchargedState, 0.05f, opponentController = null)
+        }
+
+        val normalDamage = normalState.player.towers[2]!!.totalDamageDealt
+        val overchargedDamage = overchargedState.player.towers[2]!!.totalDamageDealt
+        assertTrue(
+            "Overcharged Archer ($overchargedDamage dmg) must deal significantly more damage (~+45%) than normal ($normalDamage dmg)",
+            overchargedDamage >= normalDamage * 1.35f
+        )
+        assertFalse("Overcharge buff should expire after 6.0s", overchargedState.player.isOvercharged)
+        assertEquals(
+            CommanderPower.OVERCHARGE.cooldownSeconds - 6.0f,
+            overchargedState.player.overchargeCooldown,
+            0.1f
+        )
+    }
+
+    @Test
+    fun commanderPowerWarCry_hastensSummonedTroopsOnlyAndEnforcesCooldown() {
+        val sim = MatchSimulation()
+        val base = sim.createInitialState(AiDifficulty.EASY, BattleMap.TWIN_SWITCHBACK)
+
+        val summoned = TroopEntity(id = 3001L, type = TroopType.IRON_FOOTMAN, progress = 0.10f, isNeutralWave = false)
+        val neutral = TroopEntity(id = 3002L, type = TroopType.IRON_FOOTMAN, progress = 0.10f, isNeutralWave = true)
+
+        val ready = base.copy(
+            waveTimer = 999f,
+            incomeTimer = 999f,
+            rival = base.rival.copy(troops = listOf(summoned, neutral))
+        )
+
+        // Player activates WAR_CRY -> Player goes on cooldown, Rival's lane gets frenziedSummonsTimer + WAR_CRY_BURST at spawnGate
+        var afterCry = sim.applyCommand(ready, MatchCommand.ActivatePower(Side.PLAYER, CommanderPower.WAR_CRY))
+        assertEquals(CommanderPower.WAR_CRY.cooldownSeconds, afterCry.player.warCryCooldown, 0.001f)
+        assertTrue(afterCry.rival.isSummonsFrenzied)
+        assertEquals(CommanderPower.WAR_CRY.durationSeconds, afterCry.rival.frenziedSummonsTimer, 0.001f)
+        val burst = afterCry.rival.effects.firstOrNull { it.kind == EffectKind.WAR_CRY_BURST }
+        assertNotNull(burst)
+        assertEquals(ArenaMapLayout.spawnGate(BattleMap.TWIN_SWITCHBACK), burst!!.position)
+
+        // Re-activating while on cooldown must be a no-op
+        val repeatTry = sim.applyCommand(afterCry, MatchCommand.ActivatePower(Side.PLAYER, CommanderPower.WAR_CRY))
+        assertEquals(afterCry.rival.effects.size, repeatTry.rival.effects.size)
+
+        // Step 2.0 seconds (40 * 0.05s) and compare progress delta of summoned vs neutral troop
+        repeat(40) {
+            afterCry = sim.step(afterCry, 0.05f, opponentController = null)
+        }
+        val summonedAfter = afterCry.rival.troops.first { it.id == 3001L }
+        val neutralAfter = afterCry.rival.troops.first { it.id == 3002L }
+        val summonedDelta = summonedAfter.progress - 0.10f
+        val neutralDelta = neutralAfter.progress - 0.10f
+
+        assertEquals(
+            "Summoned troop must move 1.35x faster than neutral wave troop during War Cry",
+            neutralDelta * ArenaMapLayout.WAR_CRY_SPEED_MULTIPLIER,
+            summonedDelta,
+            0.005f
+        )
+
+        // Step another 3.1 seconds (total 5.1s > 5.0s duration) -> frenzy expires
+        repeat(62) {
+            afterCry = sim.step(afterCry, 0.05f, opponentController = null)
+        }
+        assertFalse("War Cry frenzy should expire after 5.0s", afterCry.rival.isSummonsFrenzied)
+    }
+
+    @Test
+    fun bossWaveChampions_spawnOnRounds5_10_andOvertimeWithScaledHpDoubleBountyAndExtraBreachDamage() {
+        // 1. Verify catalog boss schedule
+        for (r in 1..4) assertFalse("Round $r should not have a boss", GameCatalog.roundWaveSpec(r).hasBoss)
+        assertTrue("Round 5 must have a Boss Champion", GameCatalog.roundWaveSpec(5).hasBoss)
+        for (r in 6..9) assertFalse("Round $r should not have a boss", GameCatalog.roundWaveSpec(r).hasBoss)
+        assertTrue("Round 10 must have a Boss Champion", GameCatalog.roundWaveSpec(10).hasBoss)
+        assertTrue("Round 11 (Overtime) must have a Boss Champion", GameCatalog.roundWaveSpec(11).hasBoss)
+        assertTrue("Round 12 (Overtime) must have a Boss Champion", GameCatalog.roundWaveSpec(12).hasBoss)
+
+        val sim = MatchSimulation()
+        // 2. Trigger Round 5 wave launch directly and verify lead unit is a Boss Champion with 1.55x HP
+        val beforeRound5 = sim.createInitialState(AiDifficulty.EASY).copy(
+            currentRound = 4,
+            waveTimer = 0.02f,
+            nextWaveSpec = GameCatalog.roundWaveSpec(5)
+        )
+        val round5State = sim.step(beforeRound5, 0.05f, opponentController = null)
+        val r5Spec = GameCatalog.roundWaveSpec(5)
+        val bossVanguard = round5State.player.troops.first()
+        assertTrue("Round 5 lead vanguard must be marked isBoss", bossVanguard.isBoss)
+        assertEquals(r5Spec.troops.first(), bossVanguard.type)
+        val expectedBossHp = r5Spec.troops.first().maxHp * r5Spec.hpMultiplier * ArenaMapLayout.BOSS_HP_MULTIPLIER
+        assertEquals(expectedBossHp, bossVanguard.maxHp, 0.05f)
+        assertTrue("Queued escort troops must not be bosses", round5State.player.pendingSpawns.none { it.isBoss })
+        assertEquals(r5Spec.troops.first().killBounty * 2, bossVanguard.killBounty)
+        assertEquals(r5Spec.troops.first().castleDamage + 1, bossVanguard.castleDamage)
+
+        // 3. Verify Round 11 (Overtime) also launches a Boss Siege Ram
+        val beforeRound11 = sim.createInitialState(AiDifficulty.EASY).copy(
+            currentRound = 10,
+            waveTimer = 0.02f,
+            nextWaveSpec = GameCatalog.roundWaveSpec(11)
+        )
+        val round11State = sim.step(beforeRound11, 0.05f, opponentController = null)
+        val overtimeBoss = round11State.player.troops.first()
+        assertTrue(overtimeBoss.isBoss)
+        assertEquals(TroopType.SIEGE_RAM, overtimeBoss.type)
+        assertEquals(TroopType.SIEGE_RAM.castleDamage + 1, overtimeBoss.castleDamage)
+
+        // 4. Verify killing a Boss grants 2x killBounty
+        val weakBoss = bossVanguard.copy(id = 4001L, progress = 0.25f, hp = 5f)
+        val killState = sim.createInitialState(AiDifficulty.EASY).copy(
+            player = sim.createInitialState(AiDifficulty.EASY).player.copy(
+                towers = mapOf(2 to TowerEntity(slotIndex = 2, type = TowerType.FROST, level = 1)),
+                troops = listOf(weakBoss)
+            )
+        )
+        val goldBeforeKill = killState.player.gold
+        val afterBossKill = sim.step(killState, 0.05f, opponentController = null)
+        assertTrue(afterBossKill.player.troops.isEmpty())
+        assertEquals(goldBeforeKill + weakBoss.type.killBounty * 2, afterBossKill.player.gold)
+        assertTrue(afterBossKill.player.effects.any { it.kind == EffectKind.DEATH_BURST })
+
+        // 5. Verify Boss breach deals type.castleDamage + 1
+        val breachingBoss = bossVanguard.copy(id = 4002L, progress = 0.999f)
+        val breachState = sim.createInitialState(AiDifficulty.EASY).copy(
+            player = sim.createInitialState(AiDifficulty.EASY).player.copy(troops = listOf(breachingBoss))
+        )
+        val afterBreach = sim.step(breachState, 0.05f, opponentController = null)
+        assertEquals(
+            ArenaMapLayout.STARTING_CASTLE_HP - (breachingBoss.type.castleDamage + 1),
+            afterBreach.player.castleHp
+        )
+    }
+
+    @Test
+    fun aiCommander_usesPyreAndCommanderPowersAcrossAllThreeMaps() {
+        val sim = MatchSimulation()
+
+        // 1. HARD AI builds Pyre against armored threats when affordable, and activates OVERCHARGE + WAR_CRY
+        val base = sim.createInitialState(AiDifficulty.HARD, BattleMap.TWIN_SWITCHBACK)
+        val ai = TacticalAiCommander(AiDifficulty.HARD, random = Random(11))
+        val pressuredState = base.copy(
+            elapsedSeconds = 45f,
+            currentRound = 4,
+            rival = base.rival.copy(
+                gold = 140,
+                towers = mapOf(1 to TowerEntity(slotIndex = 1, type = TowerType.ARCHER, level = 1)),
+                troops = listOf(
+                    TroopEntity(id = 5001L, type = TroopType.RUNE_GOLEM, progress = 0.35f, hp = 290f, maxHp = 290f)
+                )
+            ),
+            player = base.player.copy(
+                troops = listOf(
+                    TroopEntity(id = 5002L, type = TroopType.RUNE_GOLEM, progress = 0.20f, isNeutralWave = false)
+                )
+            )
+        )
+        val cmds = ai.decideCommands(pressuredState, 1.0f)
+        assertTrue(
+            "HARD AI should build PYRE against armored threat when pairing with Archer",
+            cmds.any { it is MatchCommand.BuildTower && it.towerType == TowerType.PYRE }
+        )
+        assertTrue(
+            "HARD AI should activate OVERCHARGE defensively when threatened",
+            cmds.any { it is MatchCommand.ActivatePower && it.power == CommanderPower.OVERCHARGE }
+        )
+        assertTrue(
+            "HARD AI should activate WAR_CRY offensively when a summoned Rune Golem marches on Player's lane",
+            cmds.any { it is MatchCommand.ActivatePower && it.power == CommanderPower.WAR_CRY }
+        )
+
+        // 2. Also verify WAR_CRY triggers for 3+ summoned Goblins on MEDIUM difficulty
+        val mediumAi = TacticalAiCommander(AiDifficulty.MEDIUM, random = Random(17))
+        val swarmPushState = base.copy(
+            difficulty = AiDifficulty.MEDIUM,
+            player = base.player.copy(
+                troops = listOf(
+                    TroopEntity(id = 5101L, type = TroopType.GOBLIN_RAIDER, progress = 0.15f, isNeutralWave = false),
+                    TroopEntity(id = 5102L, type = TroopType.GOBLIN_RAIDER, progress = 0.25f, isNeutralWave = false),
+                    TroopEntity(id = 5103L, type = TroopType.GOBLIN_RAIDER, progress = 0.35f, isNeutralWave = false)
+                )
+            )
+        )
+        val mediumCmds = mediumAi.decideCommands(swarmPushState, 1.0f)
+        assertTrue(
+            "MEDIUM AI should activate WAR_CRY when 3+ summoned troops march on Player's lane",
+            mediumCmds.any { it is MatchCommand.ActivatePower && it.power == CommanderPower.WAR_CRY }
+        )
+
+        // 3. Run full 30-second live simulation across all 3 BattleMaps with HARD AI
+        for (map in BattleMap.entries) {
+            val mapAi = TacticalAiCommander(AiDifficulty.HARD, random = Random(42))
+            var state = sim.createInitialState(AiDifficulty.HARD, map)
+            state = sim.applyCommand(state, MatchCommand.BuildTower(Side.PLAYER, 0, TowerType.ARCHER))
+            repeat(600) {
+                if (!state.isFinished) {
+                    state = sim.step(state, 0.05f, opponentController = mapAi)
+                }
+            }
+            assertEquals(map, state.map)
+            assertTrue("AI should build towers cleanly on $map", state.rival.towers.isNotEmpty())
+            assertTrue(
+                "AI tower slots must be valid on $map",
+                state.rival.towers.keys.all { it in ArenaMapLayout.buildPlots(map).indices }
+            )
+            assertTrue(
+                "AI should summon troops cleanly on $map",
+                state.rival.totalTroopsSent > 0
+            )
+        }
     }
 }

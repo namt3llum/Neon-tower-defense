@@ -27,6 +27,8 @@ val EmeraldEcoDark = Color(0xFF0F3D2E)
 val ArcaneViolet = Color(0xFFA855F7)
 val FrostCyan = Color(0xFF38BDF8)
 val BombardEmber = Color(0xFFF97316)
+val PyreFlame = Color(0xFFFF4D1A)
+val PyreEmberGlow = Color(0xFFFBBF24)
 
 val ParchmentInk = Color(0xFFF3EFE6)
 val MutedSilver = Color(0xFFA3AFC7)

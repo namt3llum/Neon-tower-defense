@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.PlayArrow
@@ -52,13 +53,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
 import com.example.audio.AudioSettings
 import com.example.data.CareerStats
 import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
+import com.example.game.model.BattleMap
+import com.example.ui.battle.BattleMapThumbnail
 import com.example.ui.theme.CrimsonBanner
 import com.example.ui.theme.EmeraldEco
 import com.example.ui.theme.MutedSilver
@@ -79,7 +85,9 @@ fun WarRoomScreen(
     modifier: Modifier = Modifier,
     audioSettings: AudioSettings = AudioSettings(),
     onToggleMusic: () -> Unit = {},
-    onToggleSfx: () -> Unit = {}
+    onToggleSfx: () -> Unit = {},
+    selectedMap: BattleMap = BattleMap.KINGSROAD_CROSSING,
+    onSelectMap: (BattleMap) -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -116,7 +124,16 @@ fun WarRoomScreen(
                 TacticalRuleBanner(modifier = Modifier.padding(horizontal = 16.dp))
             }
 
-            // 4. Section Title: Challenge a Rival Commander
+            // 4. Select Battlefield (3 Symmetrical Arenas)
+            item {
+                BattlefieldSelectorSection(
+                    selectedMap = selectedMap,
+                    onSelectMap = onSelectMap,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+
+            // 5. Section Title: Challenge a Rival Commander
             item {
                 Row(
                     modifier = Modifier
@@ -138,7 +155,7 @@ fun WarRoomScreen(
                 }
             }
 
-            // 5. Three Selectable AI Commander Cards
+            // 6. Three Selectable AI Commander Cards
             items(AiDifficulty.entries, key = { it.name }) { difficulty ->
                 CommanderChallengeCard(
                     difficulty = difficulty,
@@ -147,6 +164,118 @@ fun WarRoomScreen(
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun BattlefieldSelectorSection(
+    selectedMap: BattleMap,
+    onSelectMap: (BattleMap) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Select Battlefield",
+                style = MaterialTheme.typography.headlineSmall,
+                color = ParchmentInk
+            )
+            Text(
+                text = selectedMap.title,
+                style = MaterialTheme.typography.labelMedium,
+                color = SovereignGoldBright,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BattleMap.entries.forEach { map ->
+                val isSelected = map == selectedMap
+                Surface(
+                    onClick = { onSelectMap(map) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("map_card_${map.name.lowercase()}"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) SovereignGold.copy(alpha = 0.14f) else SlateSurface,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.75.dp else 1.dp,
+                        color = if (isSelected) SovereignGoldBright else SlateBorder
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        BattleMapThumbnail(
+                            map = map,
+                            isSelected = isSelected,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                        )
+                        Text(
+                            text = map.title,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (isSelected) SovereignGoldBright else ParchmentInk,
+                            textAlign = TextAlign.Center,
+                            minLines = 2,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = map.subtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp
+                            ),
+                            color = if (isSelected) ParchmentInk.copy(alpha = 0.85f) else MutedSilver,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Map,
+                contentDescription = null,
+                tint = SovereignGold,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = selectedMap.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MutedSilver,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

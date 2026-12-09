@@ -67,16 +67,24 @@ class AudioSynthesisTest {
         }
 
         // Verify expected relative durations & distinct waveforms
-        assertEquals(15, SoundEffect.entries.size)
+        assertEquals(19, SoundEffect.entries.size)
         val clickSamples = signatures.getValue(SoundEffect.UI_CLICK).size
         val hornSamples = signatures.getValue(SoundEffect.WAVE_HORN).size
         val victorySamples = signatures.getValue(SoundEffect.VICTORY_FANFARE).size
         val defeatSamples = signatures.getValue(SoundEffect.DEFEAT_DIRGE).size
+        val pyreSamples = signatures.getValue(SoundEffect.PYRE_BURN).size
+        val overchargeSamples = signatures.getValue(SoundEffect.OVERCHARGE_CAST).size
+        val warCrySamples = signatures.getValue(SoundEffect.WAR_CRY_CAST).size
+        val bossSpawnSamples = signatures.getValue(SoundEffect.BOSS_SPAWN).size
 
         assertTrue("UI_CLICK should be ~45ms", clickSamples in 900..1100)
         assertTrue("WAVE_HORN should be ~780ms", hornSamples in 16_500..18_000)
         assertTrue("VICTORY_FANFARE should be ~1.3s", victorySamples in 28_000..29_500)
         assertTrue("DEFEAT_DIRGE should be ~1.2s", defeatSamples in 25_500..27_500)
+        assertTrue("PYRE_BURN should be ~260ms", pyreSamples in 5_300..6_200)
+        assertTrue("OVERCHARGE_CAST should be ~540ms", overchargeSamples in 11_400..12_500)
+        assertTrue("WAR_CRY_CAST should be ~580ms", warCrySamples in 12_200..13_400)
+        assertTrue("BOSS_SPAWN should be ~900ms", bossSpawnSamples in 19_200..20_500)
 
         for (a in SoundEffect.entries) {
             for (b in SoundEffect.entries) {
