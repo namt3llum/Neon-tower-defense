@@ -54,7 +54,7 @@ class TacticalAiCommander(
         var projectedGold = ai.gold
         val projectedTowers = ai.towers.toMutableMap()
         val projectedCooldowns = ai.troopCooldowns.toMutableMap()
-        val maxActions = if (difficulty == AiDifficulty.HARD) 2 else 1
+        val maxActions = if (difficulty == AiDifficulty.HARD || difficulty == AiDifficulty.SOVEREIGN) 2 else 1
         var actionsUsed = 0
 
         // 1. Measure active + queued danger on AI's own lane
@@ -163,14 +163,15 @@ class TacticalAiCommander(
             }
         }
 
-        // 3. Hard AI occasionally banks gold for a Siege Ram push if unlocked and stable
-        if (difficulty == AiDifficulty.HARD &&
+        // 3. Hard & Sovereign AI occasionally bank gold for a Siege Ram push if unlocked and stable
+        if ((difficulty == AiDifficulty.HARD || difficulty == AiDifficulty.SOVEREIGN) &&
             TroopType.SIEGE_RAM.isUnlocked(state.currentRound) &&
-            state.elapsedSeconds > 65f &&
+            state.elapsedSeconds > 60f &&
             !needsDefense &&
             actionsUsed < maxActions
         ) {
-            if (!rushReserveMode && ai.incomePerTick >= 36 && random.nextFloat() < 0.22f) {
+            val rushChance = if (difficulty == AiDifficulty.SOVEREIGN) 0.28f else 0.22f
+            if (!rushReserveMode && ai.incomePerTick >= 34 && random.nextFloat() < rushChance) {
                 rushReserveMode = true
             }
             if (rushReserveMode) {
@@ -331,11 +332,13 @@ class TacticalAiCommander(
             AiDifficulty.EASY -> 4
             AiDifficulty.MEDIUM -> 5
             AiDifficulty.HARD -> 6
+            AiDifficulty.SOVEREIGN -> 7
         }
         else -> when (difficulty) {
             AiDifficulty.EASY -> 5
             AiDifficulty.MEDIUM -> 6
             AiDifficulty.HARD -> 7
+            AiDifficulty.SOVEREIGN -> 8
         }
     }
 
@@ -375,7 +378,7 @@ class TacticalAiCommander(
                 add(TowerType.ARCHER)
                 add(TowerType.BOMBARD)
             }
-            AiDifficulty.HARD -> buildList {
+            AiDifficulty.HARD, AiDifficulty.SOVEREIGN -> buildList {
                 if (existingTypes.isEmpty()) add(TowerType.ARCHER)
                 if (hasArmoredThreat && !hasArcane && !hasPyre) {
                     add(TowerType.PYRE)
@@ -388,8 +391,8 @@ class TacticalAiCommander(
                 if (!hasArcane) add(TowerType.ARCANE)
                 if (!hasBombard) add(TowerType.BOMBARD)
                 add(TowerType.PYRE)
-                add(TowerType.ARCANE)
                 add(TowerType.BOMBARD)
+                add(TowerType.ARCANE)
                 add(TowerType.ARCHER)
             }
         }
@@ -409,7 +412,9 @@ class TacticalAiCommander(
             if (elapsedSeconds > 65f && difficulty != AiDifficulty.EASY) {
                 add(TroopType.SIEGE_RAM)
             }
-            if (elapsedSeconds > 35f && (!playerHasAntiArmor || difficulty == AiDifficulty.HARD || isAtMaxIncome)) {
+            if (elapsedSeconds > 35f &&
+                (!playerHasAntiArmor || difficulty == AiDifficulty.HARD || difficulty == AiDifficulty.SOVEREIGN || isAtMaxIncome)
+            ) {
                 add(TroopType.RUNE_GOLEM)
             }
             if (elapsedSeconds > 20f && (playerTowerCount <= 2 || random.nextFloat() < 0.45f || isAtMaxIncome)) {

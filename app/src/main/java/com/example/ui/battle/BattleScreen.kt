@@ -79,8 +79,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -174,6 +177,13 @@ fun BattleScreen(
     }
 
     val haptics = LocalHapticFeedback.current
+    var previousPlayerHp by remember { mutableIntStateOf(state.player.castleHp) }
+    LaunchedEffect(state.player.castleHp) {
+        if (state.player.castleHp < previousPlayerHp) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        previousPlayerHp = state.player.castleHp
+    }
     val onBuildTowerWithHaptic: (TowerType) -> Unit = { tower ->
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onBuildTower(tower)
@@ -1110,6 +1120,31 @@ private fun CenterBattleStrip(
                 color = ParchmentInk.copy(alpha = 0.88f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // 1v1 Castle HP Tug-of-War Momentum Bar (Player RoyalAzure vs Rival CrimsonBanner)
+        val totalHp = (state.player.castleHp + state.rival.castleHp).coerceAtLeast(1)
+        val playerShare = (state.player.castleHp.toFloat() / totalHp.toFloat()).coerceIn(0.02f, 0.98f)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(ObsidianNight),
+            horizontalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(playerShare)
+                    .fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(RoyalAzure, RoyalAzureGlow)))
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f - playerShare)
+                    .fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(CrimsonGlow, CrimsonBanner)))
             )
         }
     }

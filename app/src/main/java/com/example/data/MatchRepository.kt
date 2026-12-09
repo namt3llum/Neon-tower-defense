@@ -65,6 +65,7 @@ class MatchRepository(private val dao: MatchRecordDao) {
         const val MEDAL_ECO_BARON = "eco_baron"
         const val MEDAL_OVERTIME_VICTOR = "overtime_victor"
         const val MEDAL_WARLORD_SLAYER = "warlord_slayer"
+        const val MEDAL_SOVEREIGN_BANE = "sovereign_bane"
         const val MEDAL_MASTER_CARTOGRAPHER = "master_cartographer"
 
         fun computeMedals(records: List<MatchRecordEntity>): List<CampaignMedal> {
@@ -98,8 +99,14 @@ class MatchRepository(private val dao: MatchRecordDao) {
                 CampaignMedal(
                     id = MEDAL_WARLORD_SLAYER,
                     title = "Warlord Slayer",
-                    requirement = "Defeat Malakor (Hard)",
-                    unlocked = victories.any { it.difficulty == AiDifficulty.HARD }
+                    requirement = "Defeat Malakor (Hard+)",
+                    unlocked = victories.any { it.difficulty == AiDifficulty.HARD || it.difficulty == AiDifficulty.SOVEREIGN }
+                ),
+                CampaignMedal(
+                    id = MEDAL_SOVEREIGN_BANE,
+                    title = "Sovereign's Bane",
+                    requirement = "Defeat Vaelen (Sovereign)",
+                    unlocked = victories.any { it.difficulty == AiDifficulty.SOVEREIGN }
                 ),
                 CampaignMedal(
                     id = MEDAL_MASTER_CARTOGRAPHER,

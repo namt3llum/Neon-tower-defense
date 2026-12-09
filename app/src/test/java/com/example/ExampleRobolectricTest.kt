@@ -138,12 +138,13 @@ class ExampleRobolectricTest {
       assertEquals(1, stats.bestWinStreak)
 
       val medalMap = stats.medals.associateBy { it.id }
-      assertEquals(6, medalMap.size)
+      assertEquals(7, medalMap.size)
       assertTrue(medalMap.getValue(MatchRepository.MEDAL_FIRST_VICTORY).unlocked)
       assertFalse(medalMap.getValue(MatchRepository.MEDAL_FLAWLESS_BASTION).unlocked)
       assertTrue(medalMap.getValue(MatchRepository.MEDAL_ECO_BARON).unlocked)
       assertFalse(medalMap.getValue(MatchRepository.MEDAL_OVERTIME_VICTOR).unlocked)
       assertFalse(medalMap.getValue(MatchRepository.MEDAL_WARLORD_SLAYER).unlocked)
+      assertFalse(medalMap.getValue(MatchRepository.MEDAL_SOVEREIGN_BANE).unlocked)
       assertFalse(medalMap.getValue(MatchRepository.MEDAL_MASTER_CARTOGRAPHER).unlocked)
     } finally {
       roomDb.close()
@@ -259,10 +260,10 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `career stats computes all 6 campaign medals accurately`() {
-    // Empty history -> 6 locked medals
+  fun `career stats computes all 7 campaign medals accurately`() {
+    // Empty history -> 7 locked medals
     val emptyStats = MatchRepository.computeStats(emptyList())
-    assertEquals(6, emptyStats.medals.size)
+    assertEquals(7, emptyStats.medals.size)
     assertTrue(emptyStats.medals.none { it.unlocked })
 
     // Defeat on Hard in Round 12 with 99 eco unlocks zero medals
@@ -333,13 +334,14 @@ class ExampleRobolectricTest {
     assertTrue(partialMedals.getValue(MatchRepository.MEDAL_ECO_BARON).unlocked)
     assertFalse(partialMedals.getValue(MatchRepository.MEDAL_OVERTIME_VICTOR).unlocked)
     assertFalse(partialMedals.getValue(MatchRepository.MEDAL_WARLORD_SLAYER).unlocked)
+    assertFalse(partialMedals.getValue(MatchRepository.MEDAL_SOVEREIGN_BANE).unlocked)
     assertFalse(partialMedals.getValue(MatchRepository.MEDAL_MASTER_CARTOGRAPHER).unlocked)
 
-    // Adding an Overtime Hard victory on Citadel Gauntlet unlocks all 6 medals
+    // Adding an Overtime Sovereign victory on Citadel Gauntlet unlocks all 7 medals (including Warlord Slayer & Sovereign's Bane)
     val allUnlockedRecords = listOf(
       MatchRecordEntity(
         id = 4,
-        difficultyName = AiDifficulty.HARD.name,
+        difficultyName = AiDifficulty.SOVEREIGN.name,
         isVictory = true,
         outcomeName = MatchOutcome.VICTORY.name,
         durationSeconds = 295,
@@ -353,7 +355,7 @@ class ExampleRobolectricTest {
     ) + partialRecords
 
     val fullStats = MatchRepository.computeStats(allUnlockedRecords)
-    assertEquals(6, fullStats.medals.size)
+    assertEquals(7, fullStats.medals.size)
     assertTrue(fullStats.medals.all { it.unlocked })
   }
 }

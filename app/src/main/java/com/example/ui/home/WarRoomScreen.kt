@@ -65,6 +65,7 @@ import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.BattleMap
 import com.example.ui.battle.BattleMapThumbnail
+import com.example.ui.theme.ArcaneViolet
 import com.example.ui.theme.CrimsonBanner
 import com.example.ui.theme.EmeraldEco
 import com.example.ui.theme.MutedSilver
@@ -558,13 +559,21 @@ private fun CommanderChallengeCard(
         AiDifficulty.EASY -> EmeraldEco
         AiDifficulty.MEDIUM -> SovereignGold
         AiDifficulty.HARD -> CrimsonBanner
+        AiDifficulty.SOVEREIGN -> ArcaneViolet
     }
 
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
-        border = BorderStroke(1.dp, if (difficulty == AiDifficulty.HARD) CrimsonBanner.copy(alpha = 0.5f) else SlateBorder)
+        border = BorderStroke(
+            width = if (difficulty == AiDifficulty.SOVEREIGN) 1.5.dp else 1.dp,
+            color = when (difficulty) {
+                AiDifficulty.SOVEREIGN -> SovereignGold.copy(alpha = 0.72f)
+                AiDifficulty.HARD -> CrimsonBanner.copy(alpha = 0.5f)
+                else -> SlateBorder
+            }
+        )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(

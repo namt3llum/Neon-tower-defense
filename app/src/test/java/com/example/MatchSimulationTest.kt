@@ -1266,4 +1266,60 @@ class MatchSimulationTest {
             )
         }
     }
+
+    @Test
+    fun speedMultiplier_3x_matches1xSubstepSimulation() {
+        val sim = MatchSimulation()
+        var s1 = sim.createInitialState(AiDifficulty.SOVEREIGN, BattleMap.CITADEL_GAUNTLET)
+        var s3 = sim.createInitialState(AiDifficulty.SOVEREIGN, BattleMap.CITADEL_GAUNTLET).copy(speedMultiplier = 3)
+
+        s1 = sim.applyCommand(s1, MatchCommand.BuildTower(Side.PLAYER, 2, TowerType.PYRE))
+        s3 = sim.applyCommand(s3, MatchCommand.BuildTower(Side.PLAYER, 2, TowerType.PYRE))
+
+        val ai1 = TacticalAiCommander(AiDifficulty.SOVEREIGN, random = Random(123))
+        val ai3 = TacticalAiCommander(AiDifficulty.SOVEREIGN, random = Random(123))
+
+        // 300 steps at 1x == 100 steps at 3x (15.0 simulated seconds)
+        repeat(300) { s1 = sim.step(s1, 0.05f, opponentController = ai1) }
+        repeat(100) { s3 = sim.step(s3, 0.05f, opponentController = ai3) }
+
+        assertEquals(s1.elapsedSeconds, s3.elapsedSeconds, 0.001f)
+        assertEquals(s1.currentRound, s3.currentRound)
+        assertEquals(s1.player.gold, s3.player.gold)
+        assertEquals(s1.rival.gold, s3.rival.gold)
+        assertEquals(s1.player.castleHp, s3.player.castleHp)
+        assertEquals(s1.rival.castleHp, s3.rival.castleHp)
+        assertEquals(s1.rival.towers.size, s3.rival.towers.size)
+    }
+
+    @Test
+    fun longMatchStress_allMapsAndSovereignAi_stayBoundedAndHealthy() {
+        val sim = MatchSimulation()
+        for (map in BattleMap.entries) {
+            val ai = TacticalAiCommander(AiDifficulty.SOVEREIGN, random = Random(77))
+            var state = sim.createInitialState(AiDifficulty.SOVEREIGN, map)
+            // Build a sturdy Frost + Pyre + Archer player defense so the match runs deep into rounds
+            state = state.copy(player = state.player.copy(gold = 400))
+            state = sim.applyCommand(state, MatchCommand.BuildTower(Side.PLAYER, 1, TowerType.FROST))
+            state = sim.applyCommand(state, MatchCommand.BuildTower(Side.PLAYER, 2, TowerType.PYRE))
+            state = sim.applyCommand(state, MatchCommand.BuildTower(Side.PLAYER, 0, TowerType.ARCHER))
+
+            // Simulate 150 seconds (3,000 ticks at 0.05s)
+            repeat(3000) {
+                if (!state.isFinished) {
+                    state = sim.step(state, 0.05f, opponentController = ai)
+                    // Integrity invariants on every tick
+                    assertTrue(state.player.gold >= 0 && state.rival.gold >= 0)
+                    assertTrue(state.player.incomePerTick <= ArenaMapLayout.MAX_PASSIVE_INCOME)
+                    assertTrue(state.rival.incomePerTick <= ArenaMapLayout.MAX_PASSIVE_INCOME)
+                    assertTrue(state.player.effects.size < 250 && state.rival.effects.size < 250)
+                    assertTrue(state.player.projectiles.size < 120 && state.rival.projectiles.size < 120)
+                }
+            }
+
+            assertTrue("Sovereign AI on $map should build multiple towers", state.rival.towers.size >= 3)
+            assertTrue("Sovereign AI on $map should summon attackers", state.rival.totalTroopsSent >= 3)
+            assertTrue("Sovereign AI income on $map must stay bounded", state.rival.incomePerTick <= ArenaMapLayout.MAX_PASSIVE_INCOME)
+        }
+    }
 }

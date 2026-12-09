@@ -468,75 +468,142 @@ fun BattleArenaCanvas(
     ) {
         val isPlayer = kingdom.side == Side.PLAYER
         val buildPlots = ArenaMapLayout.buildPlots(map)
-        drawTerrainBackdrop(isPlayer, map, staticDecor, pulsePhase, spinPhase)
-        drawCobblestoneRoad(isPlayer, map, staticDecor)
-        drawSpawnGate(kingdom, isPlayer, map, pulsePhase, spinPhase, floatingTextPaint)
-        drawCastleFortress(kingdom, isPlayer, map, pulsePhase, spinPhase)
+        val unit = min(size.width, size.height)
 
-        // Draw range preview ring under towers so towers remain crisp on top
-        if (isInteractive && selectedPlotIndex != null && selectedPlotIndex in buildPlots.indices) {
-            val plot = buildPlots[selectedPlotIndex]
-            val existing = kingdom.towers[selectedPlotIndex]
-            val range = existing?.type?.rangeAt(existing.level)
-                ?: previewTowerType?.rangeAt(1)
-            val accentColor = existing?.type?.accentColor()
-                ?: previewTowerType?.accentColor()
-                ?: SovereignGold
-            if (range != null) {
-                // Show next-tier expanded range silhouette when an upgrade is available
-                if (existing != null && existing.type.upgradeCostFrom(existing.level) != null) {
-                    val nextRange = existing.type.rangeAt(existing.level + 1)
-                    drawRangeIndicator(plot, nextRange, SovereignGoldBright, fillAlpha = 0.05f, strokeAlpha = 0.42f)
+        // Subtle damped micro-camera shake on castle breaches, heavy Bombard blasts, or Overcharge/Upgrade bursts
+        val blastShake = kingdom.effects.maxOfOrNull { fx ->
+            val t = fx.normalizedProgress
+            when (fx.kind) {
+                EffectKind.BOMBARD_BLAST -> if (t < 0.35f) (1f - t / 0.35f) * 0.42f else 0f
+                EffectKind.OVERCHARGE_PULSE, EffectKind.WAR_CRY_BURST -> if (t < 0.30f) (1f - t / 0.30f) * 0.38f else 0f
+                EffectKind.TOWER_UPGRADE -> if (t < 0.25f) (1f - t / 0.25f) * 0.28f else 0f
+                else -> 0f
+            }
+        } ?: 0f
+        val shakeIntensity = if (isAnimating) {
+            max(kingdom.castleHitFlash * 0.95f, blastShake).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val shakeAmp = unit * 0.016f * shakeIntensity
+        val shakePhase = spinPhase * 115f
+        val shakeX = if (shakeAmp > 0.1f) sin(shakePhase) * shakeAmp else 0f
+        val shakeY = if (shakeAmp > 0.1f) cos(shakePhase * 1.37f) * shakeAmp * 0.8f else 0f
+
+        withTransform({
+            if (shakeAmp > 0.1f) {
+                translate(left = shakeX, top = shakeY)
+            }
+        }) {
+            drawTerrainBackdrop(isPlayer, map, staticDecor, pulsePhase, spinPhase)
+            drawCobblestoneRoad(isPlayer, map, staticDecor)
+            drawSpawnGate(kingdom, isPlayer, map, pulsePhase, spinPhase, floatingTextPaint)
+            drawCastleFortress(kingdom, isPlayer, map, pulsePhase, spinPhase)
+
+            // Draw range preview ring under towers so towers remain crisp on top
+            if (isInteractive && selectedPlotIndex != null && selectedPlotIndex in buildPlots.indices) {
+                val plot = buildPlots[selectedPlotIndex]
+                val existing = kingdom.towers[selectedPlotIndex]
+                val range = existing?.type?.rangeAt(existing.level)
+                    ?: previewTowerType?.rangeAt(1)
+                val accentColor = existing?.type?.accentColor()
+                    ?: previewTowerType?.accentColor()
+                    ?: SovereignGold
+                if (range != null) {
+                    // Show next-tier expanded range silhouette when an upgrade is available
+                    if (existing != null && existing.type.upgradeCostFrom(existing.level) != null) {
+                        val nextRange = existing.type.rangeAt(existing.level + 1)
+                        drawRangeIndicator(plot, nextRange, SovereignGoldBright, fillAlpha = 0.05f, strokeAlpha = 0.42f)
+                    }
+                    drawRangeIndicator(plot, range, accentColor)
                 }
-                drawRangeIndicator(plot, range, accentColor)
             }
-        }
 
-        // Draw all 8 build plots and any constructed towers
-        buildPlots.forEachIndexed { idx, plot ->
-            val tower = kingdom.towers[idx]
-            val isSelected = isInteractive && selectedPlotIndex == idx
-            drawBuildPlotBase(plot, isPlayer, isInteractive, isSelected, tower == null, pulsePhase)
-            if (tower != null) {
-                drawTower(plot, tower, isPlayer, kingdom.isOvercharged, pulsePhase, spinPhase)
-            } else if (isSelected && previewTowerType != null) {
-                // Translucent ghost preview of Lv.1 tower on the selected open plot
-                val c = toPx(plot)
-                val unit = min(size.width, size.height)
-                drawTowerBody(
-                    center = c,
-                    radius = unit * 0.058f,
-                    type = previewTowerType,
-                    level = 1,
-                    isPlayer = isPlayer,
-                    pixelAimAngle = -0.45f,
-                    firePulse = 0f,
-                    upgradeFlash = 0f,
-                    pulsePhase = pulsePhase,
-                    alpha = 0.55f,
-                    drawTierPips = false,
-                    pipUnit = unit,
-                    orbitPhase = spinPhase
-                )
+            // Draw all 8 build plots and any constructed towers
+            buildPlots.forEachIndexed { idx, plot ->
+                val tower = kingdom.towers[idx]
+                val isSelected = isInteractive && selectedPlotIndex == idx
+                drawBuildPlotBase(plot, isPlayer, isInteractive, isSelected, tower == null, pulsePhase)
+                if (tower != null) {
+                    drawTower(plot, tower, isPlayer, kingdom.isOvercharged, pulsePhase, spinPhase)
+                } else if (isSelected && previewTowerType != null) {
+                    // Translucent ghost preview of Lv.1 tower on the selected open plot
+                    val c = toPx(plot)
+                    drawTowerBody(
+                        center = c,
+                        radius = unit * 0.058f,
+                        type = previewTowerType,
+                        level = 1,
+                        isPlayer = isPlayer,
+                        pixelAimAngle = -0.45f,
+                        firePulse = 0f,
+                        upgradeFlash = 0f,
+                        pulsePhase = pulsePhase,
+                        alpha = 0.55f,
+                        drawTierPips = false,
+                        pipUnit = unit,
+                        orbitPhase = spinPhase
+                    )
+                }
             }
-        }
 
-        // Draw active marching troops
-        kingdom.troops.forEach { troop ->
-            if (troop.progress >= -0.02f) {
-                drawTroop(troop, isPlayer, map, kingdom.isSummonsFrenzied, pulsePhase, spinPhase)
+            // Draw active marching troops
+            kingdom.troops.forEach { troop ->
+                if (troop.progress >= -0.02f) {
+                    drawTroop(troop, isPlayer, map, kingdom.isSummonsFrenzied, pulsePhase, spinPhase)
+                }
             }
+
+            // Draw flying projectiles
+            kingdom.projectiles.forEach { proj ->
+                drawProjectile(proj)
+            }
+
+            // Draw combat effects & floating text
+            kingdom.effects.forEach { effect ->
+                drawVisualEffect(effect, isPlayer, floatingTextPaint)
+            }
+
+            // Ambient drifting golden fireflies (Player meadow) / rising volcanic embers (Rival moor)
+            drawAmbientAtmosphere(isPlayer, spinPhase, pulsePhase)
         }
 
-        // Draw flying projectiles
-        kingdom.projectiles.forEach { proj ->
-            drawProjectile(proj)
+        // Dramatic crimson danger pulse along arena edges whenever the castle takes damage
+        if (kingdom.castleHitFlash > 0.04f) {
+            drawRect(
+                color = CrimsonBanner.copy(alpha = kingdom.castleHitFlash * 0.34f),
+                style = Stroke(width = (unit * 0.045f).coerceAtLeast(6f))
+            )
         }
+    }
+}
 
-        // Draw combat effects & floating text
-        kingdom.effects.forEach { effect ->
-            drawVisualEffect(effect, isPlayer, floatingTextPaint)
+private fun DrawScope.drawAmbientAtmosphere(
+    isPlayer: Boolean,
+    spinPhase: Float,
+    pulsePhase: Float
+) {
+    val unit = min(size.width, size.height)
+    val t = spinPhase * (PI * 2.0).toFloat()
+    val moteColor = if (isPlayer) Color(0xFFFEF08A) else PyreEmberGlow
+    val glowColor = if (isPlayer) EmeraldEco else PyreFlame
+    for (i in 0 until 8) {
+        val seedX = ((i * 0.137f + 0.08f) % 0.88f) + 0.06f
+        val seedY = ((i * 0.213f + 0.14f) % 0.78f) + 0.11f
+        val driftX = sin(t * (0.65f + (i % 3) * 0.25f) + i * 1.4f) * size.width * 0.028f
+        val driftY = if (isPlayer) {
+            cos(t * (0.55f + (i % 2) * 0.3f) + i * 1.1f) * size.height * 0.025f
+        } else {
+            // Volcanic embers gently drift upward across Rival moor
+            val rise = ((spinPhase * (0.5f + (i % 3) * 0.2f) + i * 0.17f) % 1f)
+            (0.5f - rise) * size.height * 0.18f
         }
+        val twinkle = (0.28f + 0.52f * (0.5f + 0.5f * sin(t * 2f + i * 2.1f + pulsePhase))).coerceIn(0.15f, 0.82f)
+        val cx = (seedX * size.width + driftX).coerceIn(4f, (size.width - 4f).coerceAtLeast(4f))
+        val cy = (seedY * size.height + driftY).coerceIn(4f, (size.height - 4f).coerceAtLeast(4f))
+        val r = (unit * (0.008f + (i % 3) * 0.0025f)).coerceAtLeast(1.4f)
+        drawCircle(color = glowColor.copy(alpha = twinkle * 0.35f), radius = r * 2.4f, center = Offset(cx, cy))
+        drawCircle(color = moteColor.copy(alpha = twinkle), radius = r, center = Offset(cx, cy))
     }
 }
 

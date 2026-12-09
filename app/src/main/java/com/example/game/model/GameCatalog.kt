@@ -661,5 +661,17 @@ enum class AiDifficulty(
         startingGold = 130,
         startingIncome = 14,
         upgradeThreshold = 0.65f
+    ),
+    SOVEREIGN(
+        tierLabel = "Sovereign",
+        commanderName = "Emperor Vaelen",
+        commanderTitle = "Grand Architect of the Obsidian Throne",
+        strategySummary = "Apex grandmaster combining Frost, Pyre armor-melt, Lv.4 upgrades, and War Cry Siege Ram pushes.",
+        avatarRes = R.drawable.img_commander_warlord_1796778060416,
+        decisionIntervalSeconds = 0.78f,
+        ecoPreference = 0.74f,
+        startingGold = 145,
+        startingIncome = 16,
+        upgradeThreshold = 0.75f
     )
 }
