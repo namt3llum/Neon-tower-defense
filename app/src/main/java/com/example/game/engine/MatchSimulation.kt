@@ -265,12 +265,13 @@ class MatchSimulation {
         } else {
             sender.effects
         }
+        val scaledCooldown = command.troopType.sendCooldownForRound(state.currentRound)
         val updatedSender = sender.copy(
             gold = sender.gold - command.troopType.cost,
             summonedIncomeBonus = newSummonedBonus,
             peakIncome = max(sender.peakIncome, newIncome),
             totalTroopsSent = sender.totalTroopsSent + 1,
-            troopCooldowns = sender.troopCooldowns + (command.troopType to command.troopType.sendCooldown),
+            troopCooldowns = sender.troopCooldowns + (command.troopType to scaledCooldown),
             effects = ecoEffects
         )
 
@@ -287,16 +288,18 @@ class MatchSimulation {
                 progress = 0f,
                 hp = scaledHp,
                 maxHp = scaledHp,
-                isNeutralWave = false
+                isNeutralWave = false,
+                healCooldown = if (command.troopType.isHealer) command.troopType.healIntervalSeconds * 0.5f else 0f
             )
             target.copy(troops = target.troops + spawnedTroop)
         } else {
             val lastSummonDelay = target.pendingSpawns
                 .filter { !it.isNeutralWave }
                 .maxOfOrNull { it.delayRemaining } ?: 0f
+            val spacing = ArenaMapLayout.summonSpawnSpacingSeconds(state.currentRound)
             val pending = PendingSpawn(
                 troopType = command.troopType,
-                delayRemaining = lastSummonDelay + ArenaMapLayout.SUMMON_MIN_SPAWN_SPACING_SECONDS,
+                delayRemaining = lastSummonDelay + spacing,
                 isNeutralWave = false,
                 hpMultiplier = hpMultiplier
             )
@@ -680,6 +683,49 @@ class MatchSimulation {
                         burnTimer = nextBurnTimer
                     )
                 }
+            }
+        }
+
+        // 1.75 Tick Battle Cleric healing aura pulses to mend nearby damaged allies
+        for (healerId in troopMap.keys.toList()) {
+            val healer = troopMap[healerId] ?: continue
+            if (healerId in deadTroopIds || !healer.type.isHealer) continue
+
+            val nextHealCd = (healer.healCooldown - dt).coerceAtLeast(0f)
+            if (nextHealCd <= 0f) {
+                val healerPos = healer.position(map)
+                val radius = healer.type.healRadius
+                val scale = (healer.maxHp / healer.type.maxHp).coerceAtLeast(1f)
+                val healPower = healer.type.healAmount * scale
+                var healedAny = false
+
+                for (allyId in troopMap.keys.toList()) {
+                    val ally = troopMap[allyId] ?: continue
+                    if (allyId in deadTroopIds || ally.hp >= ally.maxHp - 0.5f) continue
+                    if (ally.position(map).distanceTo(healerPos) <= radius) {
+                        val restoredHp = (ally.hp + healPower).coerceAtMost(ally.maxHp)
+                        troopMap[allyId] = ally.copy(hp = restoredHp)
+                        healedAny = true
+                    }
+                }
+
+                if (healedAny) {
+                    val refreshedHealer = troopMap[healerId] ?: healer
+                    troopMap[healerId] = refreshedHealer.copy(healCooldown = healer.type.healIntervalSeconds)
+                    effects.add(
+                        VisualEffect(
+                            id = allocId(),
+                            kind = EffectKind.HEAL_PULSE,
+                            position = healerPos,
+                            radius = radius,
+                            duration = 0.55f
+                        )
+                    )
+                } else {
+                    troopMap[healerId] = healer.copy(healCooldown = 0f)
+                }
+            } else {
+                troopMap[healerId] = healer.copy(healCooldown = nextHealCd)
             }
         }
 

@@ -195,9 +195,9 @@ fun CodexScreen(
                                 accent = CrimsonBanner,
                                 title = "Additional Summoned Attackers",
                                 subtitle = "Offense Fuels Passive Income",
-                                description = "Spend gold anytime to send extra attackers onto your rival's lane. Light units (Goblin, Footman) offer the best eco ROI, while heavy siege units (Golem, Siege Ram) prioritize lethal pressure over eco. Passive drops pay every ${ecoSec}s (base +${ArenaMapLayout.STARTING_INCOME}g up to ${ArenaMapLayout.MAX_PASSIVE_INCOME}g cap).",
+                                description = "Spend gold anytime to send extra attackers onto your rival's lane. Light units (Goblin, Footman) offer the best eco ROI, Battle Clerics heal nearby allies, and heavy siege titans (Golem, Siege Ram, Obsidian Behemoth) shatter maxed defenses. Passive drops pay every ${ecoSec}s (base +${ArenaMapLayout.STARTING_INCOME}g up to ${ArenaMapLayout.MAX_PASSIVE_INCOME}g cap), and summon cooldowns accelerate in later rounds.",
                                 badges = listOf(
-                                    "UNLOCKS" to "R1–R7",
+                                    "UNLOCKS" to "R1–R10",
                                     "PASSIVE DROP" to "Every ${ecoSec}s",
                                     "ECO CAP" to "${ArenaMapLayout.MAX_PASSIVE_INCOME}g"
                                 )
@@ -209,7 +209,7 @@ fun CodexScreen(
                                 accent = SovereignGoldBright,
                                 title = "Instant Kill Bounties",
                                 subtitle = "Immediate Gold on Every Takedown",
-                                description = "Every defeated attacker—from both standard round waves and rival summons—awards instant bounty gold directly to your treasury (+${TroopType.GOBLIN_RAIDER.killBounty}g to +${TroopType.SIEGE_RAM.killBounty}g). Clear waves cleanly to fund upgrades without leaking castle HP.",
+                                description = "Every defeated attacker—from both standard round waves and rival summons—awards instant bounty gold directly to your treasury (+${TroopType.GOBLIN_RAIDER.killBounty}g to +${TroopType.IRON_BEHEMOTH.killBounty}g). Clear waves cleanly to fund upgrades without leaking castle HP.",
                                 badges = listOf(
                                     "PAYOUT" to "Instant",
                                     "SOURCES" to "Waves + Summons",

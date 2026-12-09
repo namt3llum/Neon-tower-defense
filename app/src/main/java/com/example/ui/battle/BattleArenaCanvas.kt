@@ -745,8 +745,10 @@ fun TroopVisualPreview(
             TroopType.GOBLIN_RAIDER -> 0.36f
             TroopType.IRON_FOOTMAN -> 0.34f
             TroopType.WOLF_RIDER -> 0.29f
+            TroopType.WAR_CLERIC -> 0.33f
             TroopType.RUNE_GOLEM -> 0.32f
             TroopType.SIEGE_RAM -> 0.29f
+            TroopType.IRON_BEHEMOTH -> 0.27f
         }
 
         // Subtle tabletop pedestal glow & contact shadow so miniature pops cleanly on UI cards

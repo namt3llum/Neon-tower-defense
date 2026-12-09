@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1160,8 +1161,10 @@ private fun formatWaveComposition(spec: RoundWaveSpec): String {
             TroopType.GOBLIN_RAIDER -> "Gob"
             TroopType.IRON_FOOTMAN -> "Foot"
             TroopType.WOLF_RIDER -> "Wolf"
+            TroopType.WAR_CLERIC -> "Cleric"
             TroopType.RUNE_GOLEM -> "Golem"
             TroopType.SIEGE_RAM -> "Ram"
+            TroopType.IRON_BEHEMOTH -> "Titan"
         }
         "${count}×$abbr"
     }
@@ -1540,8 +1543,10 @@ private fun SummonTroopsDock(
         }
         Spacer(Modifier.height(4.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             TroopType.entries.forEach { troop ->
                 val isUnlocked = troop.isUnlocked(currentRound)
@@ -1554,8 +1559,10 @@ private fun SummonTroopsDock(
                     TroopType.GOBLIN_RAIDER -> "Goblin"
                     TroopType.IRON_FOOTMAN -> "Footman"
                     TroopType.WOLF_RIDER -> "Wolf"
+                    TroopType.WAR_CLERIC -> "Cleric"
                     TroopType.RUNE_GOLEM -> "Golem"
                     TroopType.SIEGE_RAM -> "Ram"
+                    TroopType.IRON_BEHEMOTH -> "Titan"
                 }
 
                 val borderColor = when {
@@ -1569,7 +1576,7 @@ private fun SummonTroopsDock(
                     onClick = { if (canSummon) onSummonTroop(troop) },
                     enabled = canSummon,
                     modifier = Modifier
-                        .weight(1f)
+                        .width(64.dp)
                         .height(86.dp)
                         .testTag("summon_${troop.name.lowercase()}"),
                     shape = RoundedCornerShape(10.dp),
@@ -2687,14 +2694,18 @@ fun TroopType.icon(): ImageVector = when (this) {
     TroopType.GOBLIN_RAIDER -> Icons.Filled.Bolt
     TroopType.IRON_FOOTMAN -> Icons.Rounded.Security
     TroopType.WOLF_RIDER -> Icons.Rounded.Pets
+    TroopType.WAR_CLERIC -> Icons.Filled.Favorite
     TroopType.RUNE_GOLEM -> Icons.Filled.Shield
     TroopType.SIEGE_RAM -> Icons.Rounded.Whatshot
+    TroopType.IRON_BEHEMOTH -> Icons.Filled.LocalFireDepartment
 }
 
 fun TroopType.tintColor(): Color = when (this) {
     TroopType.GOBLIN_RAIDER -> EmeraldEco
     TroopType.IRON_FOOTMAN -> Color(0xFFCBD5E1)
     TroopType.WOLF_RIDER -> Color(0xFF60A5FA)
+    TroopType.WAR_CLERIC -> Color(0xFF34D399)
     TroopType.RUNE_GOLEM -> SovereignGold
     TroopType.SIEGE_RAM -> CrimsonBanner
+    TroopType.IRON_BEHEMOTH -> PyreFlame
 }

@@ -333,7 +333,10 @@ enum class TroopType(
     val castleDamage: Int,
     val sendCooldown: Float,
     val visualRadius: Float,
-    val unlockRound: Int
+    val unlockRound: Int,
+    val healAmount: Float = 0f,
+    val healRadius: Float = 0f,
+    val healIntervalSeconds: Float = 0f
 ) {
     GOBLIN_RAIDER(
         title = "Goblin Raider",
@@ -358,7 +361,7 @@ enum class TroopType(
         description = "Disciplined vanguard soldier with iron buckler that pairs steady eco with early lane pressure.",
         cost = 55,
         incomeBonus = 4,
-        maxHp = 105f,
+        maxHp = 110f,
         speed = 0.064f,
         armor = 4f,
         killBounty = 8,
@@ -374,7 +377,7 @@ enum class TroopType(
         description = "Blistering cavalry scout that punishes greedy defenses; moderate eco return for high leak threat.",
         cost = 95,
         incomeBonus = 6,
-        maxHp = 120f,
+        maxHp = 130f,
         speed = 0.112f,
         armor = 2f,
         killBounty = 13,
@@ -383,14 +386,33 @@ enum class TroopType(
         visualRadius = 0.028f,
         unlockRound = 3
     ),
+    WAR_CLERIC(
+        title = "Battle Cleric",
+        shortName = "Cleric",
+        roleTag = "Healer • Aura",
+        description = "Armored war-priest that pulses radiant healing every 2.4s to mend nearby allied troops and sustain siege pushes.",
+        cost = 135,
+        incomeBonus = 7,
+        maxHp = 240f,
+        speed = 0.056f,
+        armor = 4f,
+        killBounty = 18,
+        castleDamage = 2,
+        sendCooldown = 2.60f,
+        visualRadius = 0.029f,
+        unlockRound = 4,
+        healAmount = 44f,
+        healRadius = 0.16f,
+        healIntervalSeconds = 2.4f
+    ),
     RUNE_GOLEM(
         title = "Rune Golem",
         shortName = "Golem",
         roleTag = "Heavy Armor",
-        description = "Ancient stone colossus resistant to arrows and shells. Heavy offensive spend with low eco ROI.",
+        description = "Ancient stone colossus resistant to arrows and shells. Heavy frontline tank that absorbs massive fire.",
         cost = 165,
         incomeBonus = 8,
-        maxHp = 290f,
+        maxHp = 360f,
         speed = 0.046f,
         armor = 10f,
         killBounty = 22,
@@ -403,20 +425,44 @@ enum class TroopType(
         title = "Royal Siege Ram",
         shortName = "Siege Ram",
         roleTag = "Castle Breaker",
-        description = "Expensive siege finisher that absorbs punishment and deals 3 castle damage. Built to end matches, not farm eco.",
+        description = "Armored siege engine that absorbs heavy punishment and deals 4 castle damage. Pair with Battle Clerics to breach bastions.",
         cost = 280,
-        incomeBonus = 10,
-        maxHp = 560f,
+        incomeBonus = 11,
+        maxHp = 740f,
         speed = 0.038f,
         armor = 12f,
         killBounty = 36,
-        castleDamage = 3,
-        sendCooldown = 4.20f,
+        castleDamage = 4,
+        sendCooldown = 4.00f,
         visualRadius = 0.040f,
         unlockRound = 7
+    ),
+    IRON_BEHEMOTH(
+        title = "Obsidian Behemoth",
+        shortName = "Behemoth",
+        roleTag = "Titan • Finisher",
+        description = "Colossal late-game dreadnought with 1,500 base HP and 15 armor that shatters maxed defenses and deals 5 gate damage.",
+        cost = 460,
+        incomeBonus = 15,
+        maxHp = 1500f,
+        speed = 0.032f,
+        armor = 15f,
+        killBounty = 60,
+        castleDamage = 5,
+        sendCooldown = 4.50f,
+        visualRadius = 0.044f,
+        unlockRound = 10
     );
 
+    val isHealer: Boolean get() = healAmount > 0f
     fun isUnlocked(currentRound: Int): Boolean = maxOf(1, currentRound) >= unlockRound
+
+    /** Summon cooldown speeds up in later rounds (down to 45% in late/overtime rounds) so armies pour out faster. */
+    fun sendCooldownForRound(currentRound: Int): Float {
+        val r = (maxOf(1, currentRound) - 1)
+        val scale = (1f - r * 0.035f).coerceAtLeast(0.45f)
+        return (sendCooldown * scale).coerceAtLeast(0.40f)
+    }
 }
 
 data class RoundWaveSpec(
@@ -431,12 +477,24 @@ data class RoundWaveSpec(
 
 object GameCatalog {
 
-    fun summonedHpMultiplier(currentRound: Int): Float =
-        1f + (maxOf(1, currentRound) - 1) * 0.045f
+    /**
+     * Round-scaled HP multiplier for summoned attackers:
+     * - Gentle early/mid curve (R1..R10: +5.5%/round) so matches comfortably pass 5 minutes.
+     * - Decisive late-game ramp (R11+: +11%/round) so summoned siege pushes break maxed Lv.4 defenses.
+     */
+    fun summonedHpMultiplier(currentRound: Int): Float {
+        val r = maxOf(1, currentRound)
+        return if (r <= 10) {
+            1f + (r - 1) * 0.055f
+        } else {
+            1.495f + (r - 10) * 0.11f
+        }
+    }
 
     /**
      * Mirrored automatic round waves tuned for 5+ minute strategic duels:
      * - Standard waves apply steady, manageable pressure so summoned attackers remain the decisive 1v1 lever.
+     * - Spawn cadence accelerates smoothly in later rounds so action stays crisp and intense.
      * - A crowned Boss Champion leads the wave strictly every 5 waves (R5, R10, R15, R20, ...).
      */
     fun roundWaveSpec(roundNumber: Int): RoundWaveSpec {
@@ -464,7 +522,7 @@ object GameCatalog {
                     TroopType.GOBLIN_RAIDER
                 ),
                 hpMultiplier = 0.85f,
-                spawnIntervalSeconds = 0.90f
+                spawnIntervalSeconds = 0.88f
             )
 
             3 -> RoundWaveSpec(
@@ -477,7 +535,7 @@ object GameCatalog {
                     TroopType.GOBLIN_RAIDER
                 ),
                 hpMultiplier = 0.90f,
-                spawnIntervalSeconds = 0.86f
+                spawnIntervalSeconds = 0.82f
             )
 
             4 -> RoundWaveSpec(
@@ -490,7 +548,7 @@ object GameCatalog {
                     TroopType.WOLF_RIDER
                 ),
                 hpMultiplier = 0.95f,
-                spawnIntervalSeconds = 0.82f
+                spawnIntervalSeconds = 0.76f
             )
 
             5 -> RoundWaveSpec(
@@ -498,13 +556,13 @@ object GameCatalog {
                 title = "Iron Champion",
                 troops = listOf(
                     TroopType.IRON_FOOTMAN,
-                    TroopType.GOBLIN_RAIDER,
+                    TroopType.WAR_CLERIC,
                     TroopType.IRON_FOOTMAN,
                     TroopType.WOLF_RIDER,
                     TroopType.GOBLIN_RAIDER
                 ),
                 hpMultiplier = 1.00f,
-                spawnIntervalSeconds = 0.80f,
+                spawnIntervalSeconds = 0.72f,
                 hasBoss = true
             )
 
@@ -519,21 +577,21 @@ object GameCatalog {
                     TroopType.WOLF_RIDER
                 ),
                 hpMultiplier = 1.04f,
-                spawnIntervalSeconds = 0.78f
+                spawnIntervalSeconds = 0.68f
             )
 
             7 -> RoundWaveSpec(
                 roundNumber = 7,
-                title = "Shield Wall",
+                title = "Shield & Staff",
                 troops = listOf(
                     TroopType.IRON_FOOTMAN,
-                    TroopType.IRON_FOOTMAN,
+                    TroopType.WAR_CLERIC,
                     TroopType.WOLF_RIDER,
                     TroopType.IRON_FOOTMAN,
                     TroopType.WOLF_RIDER
                 ),
                 hpMultiplier = 1.08f,
-                spawnIntervalSeconds = 0.76f
+                spawnIntervalSeconds = 0.64f
             )
 
             8 -> RoundWaveSpec(
@@ -547,7 +605,7 @@ object GameCatalog {
                     TroopType.WOLF_RIDER
                 ),
                 hpMultiplier = 1.12f,
-                spawnIntervalSeconds = 0.76f
+                spawnIntervalSeconds = 0.62f
             )
 
             9 -> RoundWaveSpec(
@@ -555,14 +613,14 @@ object GameCatalog {
                 title = "Iron Phalanx",
                 troops = listOf(
                     TroopType.RUNE_GOLEM,
-                    TroopType.IRON_FOOTMAN,
+                    TroopType.WAR_CLERIC,
                     TroopType.WOLF_RIDER,
                     TroopType.IRON_FOOTMAN,
                     TroopType.IRON_FOOTMAN,
                     TroopType.WOLF_RIDER
                 ),
                 hpMultiplier = 1.16f,
-                spawnIntervalSeconds = 0.72f
+                spawnIntervalSeconds = 0.58f
             )
 
             10 -> RoundWaveSpec(
@@ -570,13 +628,13 @@ object GameCatalog {
                 title = "Runic Colossus",
                 troops = listOf(
                     TroopType.RUNE_GOLEM,
-                    TroopType.IRON_FOOTMAN,
+                    TroopType.WAR_CLERIC,
                     TroopType.WOLF_RIDER,
                     TroopType.IRON_FOOTMAN,
                     TroopType.WOLF_RIDER
                 ),
                 hpMultiplier = 1.22f,
-                spawnIntervalSeconds = 0.72f,
+                spawnIntervalSeconds = 0.56f,
                 hasBoss = true
             )
 
@@ -591,8 +649,8 @@ object GameCatalog {
                     TroopType.WOLF_RIDER,
                     TroopType.IRON_FOOTMAN
                 ),
-                hpMultiplier = 1.26f,
-                spawnIntervalSeconds = 0.68f
+                hpMultiplier = 1.28f,
+                spawnIntervalSeconds = 0.52f
             )
 
             12 -> RoundWaveSpec(
@@ -600,14 +658,14 @@ object GameCatalog {
                 title = "Twin Colossi",
                 troops = listOf(
                     TroopType.RUNE_GOLEM,
-                    TroopType.IRON_FOOTMAN,
+                    TroopType.WAR_CLERIC,
                     TroopType.WOLF_RIDER,
                     TroopType.RUNE_GOLEM,
                     TroopType.IRON_FOOTMAN,
                     TroopType.WOLF_RIDER
                 ),
-                hpMultiplier = 1.30f,
-                spawnIntervalSeconds = 0.68f
+                hpMultiplier = 1.34f,
+                spawnIntervalSeconds = 0.50f
             )
 
             13 -> RoundWaveSpec(
@@ -616,13 +674,13 @@ object GameCatalog {
                 troops = listOf(
                     TroopType.SIEGE_RAM,
                     TroopType.RUNE_GOLEM,
-                    TroopType.IRON_FOOTMAN,
+                    TroopType.WAR_CLERIC,
                     TroopType.WOLF_RIDER,
                     TroopType.IRON_FOOTMAN,
                     TroopType.WOLF_RIDER
                 ),
-                hpMultiplier = 1.34f,
-                spawnIntervalSeconds = 0.66f
+                hpMultiplier = 1.40f,
+                spawnIntervalSeconds = 0.46f
             )
 
             14 -> RoundWaveSpec(
@@ -631,13 +689,13 @@ object GameCatalog {
                 troops = listOf(
                     TroopType.SIEGE_RAM,
                     TroopType.RUNE_GOLEM,
+                    TroopType.WAR_CLERIC,
                     TroopType.WOLF_RIDER,
                     TroopType.RUNE_GOLEM,
-                    TroopType.IRON_FOOTMAN,
                     TroopType.WOLF_RIDER
                 ),
-                hpMultiplier = 1.38f,
-                spawnIntervalSeconds = 0.64f
+                hpMultiplier = 1.48f,
+                spawnIntervalSeconds = 0.44f
             )
 
             15 -> RoundWaveSpec(
@@ -645,43 +703,45 @@ object GameCatalog {
                 title = "Sovereign Siegebreaker",
                 troops = listOf(
                     TroopType.SIEGE_RAM,
+                    TroopType.WAR_CLERIC,
                     TroopType.RUNE_GOLEM,
                     TroopType.WOLF_RIDER,
-                    TroopType.IRON_FOOTMAN,
-                    TroopType.WOLF_RIDER,
-                    TroopType.IRON_FOOTMAN
+                    TroopType.WAR_CLERIC,
+                    TroopType.WOLF_RIDER
                 ),
-                hpMultiplier = 1.45f,
-                spawnIntervalSeconds = 0.62f,
+                hpMultiplier = 1.56f,
+                spawnIntervalSeconds = 0.42f,
                 hasBoss = true
             )
 
             else -> {
                 val overtimeTier = round - 15
                 val isBossRound = round % 5 == 0
+                val behemothCount = (if (isBossRound) 1 else (overtimeTier / 3)).coerceAtMost(3)
                 val ramCount = (1 + (overtimeTier / 3)).coerceAtMost(3)
+                val clericCount = (1 + (overtimeTier / 4)).coerceAtMost(2)
                 val golemCount = (1 + ((overtimeTier + 1) / 2)).coerceAtMost(3)
                 val wolfCount = (2 + (overtimeTier / 2)).coerceAtMost(4)
                 val troops = buildList {
                     if (isBossRound) {
-                        add(TroopType.SIEGE_RAM)
+                        add(TroopType.IRON_BEHEMOTH)
                     }
-                    val remainingRams = (ramCount - if (isBossRound) 1 else 0).coerceAtLeast(0)
-                    val maxGroups = maxOf(remainingRams, golemCount, wolfCount)
+                    val remainingBehemoths = (behemothCount - if (isBossRound) 1 else 0).coerceAtLeast(0)
+                    val maxGroups = maxOf(remainingBehemoths, ramCount, clericCount, golemCount, wolfCount)
                     for (i in 0 until maxGroups) {
-                        if (i < remainingRams) add(TroopType.SIEGE_RAM)
+                        if (i < remainingBehemoths) add(TroopType.IRON_BEHEMOTH)
+                        if (i < ramCount) add(TroopType.SIEGE_RAM)
+                        if (i < clericCount) add(TroopType.WAR_CLERIC)
                         if (i < golemCount) add(TroopType.RUNE_GOLEM)
                         if (i < wolfCount) add(TroopType.WOLF_RIDER)
                     }
-                    add(TroopType.IRON_FOOTMAN)
-                    add(TroopType.IRON_FOOTMAN)
                 }
                 RoundWaveSpec(
                     roundNumber = round,
-                    title = if (isBossRound) "Overtime Warlord #$overtimeTier" else "Overtime Surge #$overtimeTier",
+                    title = if (isBossRound) "Overtime Titan #$overtimeTier" else "Overtime Surge #$overtimeTier",
                     troops = troops,
-                    hpMultiplier = 1.50f + overtimeTier * 0.12f,
-                    spawnIntervalSeconds = (0.60f - (overtimeTier - 1) * 0.02f).coerceAtLeast(0.38f),
+                    hpMultiplier = 1.65f + overtimeTier * 0.16f,
+                    spawnIntervalSeconds = (0.40f - (overtimeTier - 1) * 0.025f).coerceAtLeast(0.22f),
                     isOvertime = true,
                     hasBoss = isBossRound
                 )

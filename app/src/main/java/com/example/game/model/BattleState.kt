@@ -16,7 +16,7 @@ object ArenaMapLayout {
     const val PLAYER_STARTING_GOLD = 115
     const val PLAYER_STARTING_INCOME = 12
     const val STARTING_INCOME = PLAYER_STARTING_INCOME
-    const val MAX_PASSIVE_INCOME = 150
+    const val MAX_PASSIVE_INCOME = 320
     const val INCOME_TICK_SECONDS = 8.0f
     const val SELL_REFUND_RATE = 0.65f
     const val SELL_REFUND_PERCENT = 65
@@ -29,6 +29,12 @@ object ArenaMapLayout {
     const val WAR_CRY_SPEED_MULTIPLIER = 1.35f
     const val BOSS_HP_MULTIPLIER = 1.65f
     const val MAX_TOWER_PLOTS = 8
+
+    /** Summoned troops pour out of the gate faster in later rounds (0.35s early down to 0.15s late). */
+    fun summonSpawnSpacingSeconds(currentRound: Int): Float {
+        val r = (maxOf(1, currentRound) - 1)
+        return (SUMMON_MIN_SPAWN_SPACING_SECONDS - r * 0.015f).coerceAtLeast(0.15f)
+    }
 
     private class MapGeometry(
         val pathPoints: List<Vec2>,
@@ -223,7 +229,8 @@ data class TroopEntity(
     val burnTimer: Float = 0f,
     val burnSourceSlot: Int = -1,
     val armorShred: Float = 0f,
-    val isBoss: Boolean = false
+    val isBoss: Boolean = false,
+    val healCooldown: Float = 0f
 ) {
     val position: Vec2 get() = ArenaMapLayout.samplePosition(progress, BattleMap.KINGSROAD_CROSSING)
     fun position(map: BattleMap): Vec2 = ArenaMapLayout.samplePosition(progress, map)
@@ -269,6 +276,7 @@ enum class EffectKind {
     FROST_NOVA,
     BOMBARD_BLAST,
     PYRE_FLARE,
+    HEAL_PULSE,
     OVERCHARGE_PULSE,
     WAR_CRY_BURST,
     DEATH_BURST,

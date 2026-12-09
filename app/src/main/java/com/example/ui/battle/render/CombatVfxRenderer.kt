@@ -287,6 +287,30 @@ internal fun DrawScope.drawVisualEffect25D(effect: VisualEffect, isPlayer: Boole
             }
         }
 
+        EffectKind.HEAL_PULSE -> {
+            val rx = size.width * effect.radius * (0.45f + t * 0.65f)
+            val ry = size.height * effect.radius * (0.45f + t * 0.65f)
+            val topLeft = Offset(p.x - rx, p.y - ry)
+            val ovalSize = Size(rx * 2f, ry * 2f)
+            drawOval(EmeraldEco.copy(alpha = alpha * 0.22f), topLeft, ovalSize)
+            drawOval(EmeraldEco.copy(alpha = alpha * 0.85f), topLeft, ovalSize, style = Stroke(width = 2.6f))
+            drawOval(
+                SovereignGoldBright.copy(alpha = alpha * 0.72f),
+                Offset(p.x - rx * 0.68f, p.y - ry * 0.68f),
+                Size(rx * 1.36f, ry * 1.36f),
+                style = Stroke(width = 1.8f)
+            )
+            // Rising radiant '+' healing crosses
+            val crossArm = (unit * 0.014f).coerceAtLeast(3.5f)
+            for (k in 0 until 4) {
+                val angle = (k * PI / 2.0 + PI / 4.0).toFloat()
+                val cx = p.x + cos(angle) * rx * 0.55f
+                val cy = p.y + sin(angle) * ry * 0.55f - t * unit * 0.06f
+                drawLine(Color(0xFFECFDF5).copy(alpha = alpha), Offset(cx - crossArm, cy), Offset(cx + crossArm, cy), strokeWidth = 2.4f, cap = StrokeCap.Round)
+                drawLine(Color(0xFFECFDF5).copy(alpha = alpha), Offset(cx, cy - crossArm), Offset(cx, cy + crossArm), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            }
+        }
+
         EffectKind.PYRE_FLARE -> {
             val expand = 0.30f + 0.70f * t
             val rx = effect.radius * size.width * expand

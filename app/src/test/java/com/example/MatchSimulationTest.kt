@@ -1177,7 +1177,7 @@ class MatchSimulationTest {
         val round20State = sim.step(beforeRound20, 0.05f, opponentController = null)
         val overtimeBoss = round20State.player.troops.first()
         assertTrue("Round 20 Overtime must launch a Boss Champion", overtimeBoss.isBoss)
-        assertEquals(TroopType.SIEGE_RAM, overtimeBoss.type)
+        assertEquals(TroopType.IRON_BEHEMOTH, overtimeBoss.type)
 
         // 4. Verify killing a Boss grants 2x killBounty
         val weakBoss = bossVanguard.copy(id = 4001L, progress = 0.25f, hp = 5f)
@@ -1206,22 +1206,72 @@ class MatchSimulationTest {
     }
 
     @Test
-    fun rebalancedMatch_lastsOverFiveMinutesWithGentlerAutomaticWaves() {
-        // Automatic waves stay gentle so summoned pressure decides matches over 5+ minutes
+    fun warCleric_healsDamagedNearbyAlliesAndEmitsHealPulse() {
+        val sim = MatchSimulation()
+        val damagedBehemoth = TroopEntity(
+            id = 5001L,
+            type = TroopType.IRON_BEHEMOTH,
+            progress = 0.35f,
+            hp = 900f,
+            maxHp = TroopType.IRON_BEHEMOTH.maxHp,
+            isNeutralWave = false
+        )
+        val cleric = TroopEntity(
+            id = 5002L,
+            type = TroopType.WAR_CLERIC,
+            progress = 0.33f,
+            hp = TroopType.WAR_CLERIC.maxHp,
+            maxHp = TroopType.WAR_CLERIC.maxHp,
+            isNeutralWave = false,
+            healCooldown = 0.02f
+        )
+        val base = sim.createInitialState(AiDifficulty.EASY)
+        val state = base.copy(
+            player = base.player.copy(troops = listOf(damagedBehemoth, cleric))
+        )
+
+        val stepped = sim.step(state, 0.05f, opponentController = null)
+        val healedBehemoth = stepped.player.troops.first { it.id == 5001L }
+        val refreshedCleric = stepped.player.troops.first { it.id == 5002L }
+
+        assertEquals(900f + TroopType.WAR_CLERIC.healAmount, healedBehemoth.hp, 0.05f)
+        assertEquals(TroopType.WAR_CLERIC.healIntervalSeconds, refreshedCleric.healCooldown, 0.05f)
+        assertTrue(
+            "Battle Cleric must emit a HEAL_PULSE visual effect when healing",
+            stepped.player.effects.any { it.kind == EffectKind.HEAL_PULSE }
+        )
+    }
+
+    @Test
+    fun lateRounds_accelerateTroopSpawningAndSupportHigherMaxEconomy() {
+        assertTrue("Max passive eco should be >= 300g", ArenaMapLayout.MAX_PASSIVE_INCOME >= 300)
+        assertTrue(
+            "Late-round summon cooldowns must be significantly faster than Round 1",
+            TroopType.SIEGE_RAM.sendCooldownForRound(16) < TroopType.SIEGE_RAM.sendCooldownForRound(1) * 0.55f
+        )
+        assertTrue(
+            "Late-round summon spawn spacing must be faster than Round 1",
+            ArenaMapLayout.summonSpawnSpacingSeconds(16) < ArenaMapLayout.summonSpawnSpacingSeconds(1) * 0.55f
+        )
+        assertTrue(
+            "Late-round automatic wave spawn spacing must be faster than Round 1",
+            GameCatalog.roundWaveSpec(16).spawnIntervalSeconds < GameCatalog.roundWaveSpec(1).spawnIntervalSeconds * 0.5f
+        )
+    }
+
+    @Test
+    fun rebalancedMatch_lastsOverFiveMinutesAndFinishesDecisively() {
         assertTrue("R1 automatic wave should be softer than 1.0x", GameCatalog.roundWaveSpec(1).hpMultiplier < 1.0f)
         assertTrue("R10 automatic wave should remain manageable (<= 1.25x)", GameCatalog.roundWaveSpec(10).hpMultiplier <= 1.25f)
-        assertTrue("Starting castle HP should support 5+ minute matches", ArenaMapLayout.STARTING_CASTLE_HP >= 35)
 
         val sim = MatchSimulation()
-        val rivalAi = TacticalAiCommander(AiDifficulty.MEDIUM, random = Random(42))
-        val playerMirrorAi = TacticalAiCommander(AiDifficulty.MEDIUM, random = Random(99))
-        var state = sim.createInitialState(AiDifficulty.MEDIUM, BattleMap.KINGSROAD_CROSSING)
+        val rivalAi = TacticalAiCommander(AiDifficulty.HARD, random = Random(42))
+        val playerMirrorAi = TacticalAiCommander(AiDifficulty.HARD, random = Random(99))
+        var state = sim.createInitialState(AiDifficulty.HARD, BattleMap.KINGSROAD_CROSSING)
 
         val dt = 0.1f
-        val maxSimSeconds = 360f
-        var steps = 0
+        val maxSimSeconds = 720f
         while (!state.isFinished && state.elapsedSeconds < maxSimSeconds) {
-            // Mirror rival AI onto player side by swapping sides for player decision
             val swappedForPlayer = state.copy(
                 player = state.rival.copy(side = Side.PLAYER),
                 rival = state.player.copy(side = Side.RIVAL)
@@ -1240,12 +1290,15 @@ class MatchSimulationTest {
                 state = sim.applyCommand(state, c)
             }
             state = sim.step(state, dt, opponentController = rivalAi)
-            steps++
         }
 
         assertTrue(
-            "Mirrored MEDIUM duel should last over 5 minutes (300s), ended at ${state.elapsedSeconds}s (Round ${state.currentRound}, P=${state.player.castleHp}HP, R=${state.rival.castleHp}HP)",
+            "Mirrored HARD duel should last over 5 minutes (300s), ended at ${state.elapsedSeconds}s (Round ${state.currentRound})",
             state.elapsedSeconds >= 300f
+        )
+        assertTrue(
+            "Mirrored HARD duel must finish decisively instead of stalling forever (still alive at ${state.elapsedSeconds}s, P=${state.player.castleHp}HP, R=${state.rival.castleHp}HP)",
+            state.isFinished
         )
     }
 

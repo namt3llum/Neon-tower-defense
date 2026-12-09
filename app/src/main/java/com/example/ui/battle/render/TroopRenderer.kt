@@ -56,6 +56,7 @@ internal fun DrawScope.drawTroop25D(
     val facingRight = dir.x >= -0.08f
     val hopAmp = when (troop.type) {
         TroopType.SIEGE_RAM -> 0.002f
+        TroopType.IRON_BEHEMOTH -> 0.004f
         TroopType.RUNE_GOLEM -> 0.006f
         TroopType.WOLF_RIDER -> 0.011f
         else -> 0.009f
@@ -68,6 +69,7 @@ internal fun DrawScope.drawTroop25D(
 
     // 1. Ground contact shadow + subtle footstep dust puff
     val shadowW = when (troop.type) {
+        TroopType.IRON_BEHEMOTH -> r * 2.65f
         TroopType.SIEGE_RAM -> r * 2.55f
         TroopType.WOLF_RIDER -> r * 2.25f
         else -> r * 1.75f
@@ -224,11 +226,16 @@ internal fun DrawScope.drawTroop25D(
         drawFilledOutlinedPath(chev, teamColor, RenderTokens.InkOutline, 2.2f)
     }
 
-    // 6. Crisp HP bar above badge whenever damaged, heavy, or Boss Champion
+    // 6. Crisp HP bar above badge whenever damaged, heavy, healer, or Boss Champion
     val hpFrac = (troop.hp / troop.maxHp).coerceIn(0f, 1f)
-    if (troop.isBoss || hpFrac < 0.99f || troop.type == TroopType.RUNE_GOLEM || troop.type == TroopType.SIEGE_RAM) {
-        val barW = r * (if (troop.isBoss) 2.45f else 2.05f)
-        val barH = (unit * (if (troop.isBoss) 0.021f else 0.016f)).coerceAtLeast(3.5f)
+    if (troop.isBoss || hpFrac < 0.99f ||
+        troop.type == TroopType.WAR_CLERIC ||
+        troop.type == TroopType.RUNE_GOLEM ||
+        troop.type == TroopType.SIEGE_RAM ||
+        troop.type == TroopType.IRON_BEHEMOTH
+    ) {
+        val barW = r * (if (troop.isBoss || troop.type == TroopType.IRON_BEHEMOTH) 2.45f else 2.05f)
+        val barH = (unit * (if (troop.isBoss || troop.type == TroopType.IRON_BEHEMOTH) 0.021f else 0.016f)).coerceAtLeast(3.5f)
         val barY = (badgeY - r * 0.52f - barH).coerceAtLeast(3f)
         val tl = Offset(bodyAnchor.x - barW * 0.5f, barY)
         drawRoundRect(Color(0xDD0B0F1A), tl, Size(barW, barH), CornerRadius(3f, 3f))
@@ -279,6 +286,7 @@ internal fun DrawScope.drawTroopModel25D(
     val stride = sin(walkPhase)
     val tiltDeg = when (type) {
         TroopType.SIEGE_RAM -> 0f
+        TroopType.IRON_BEHEMOTH -> stride * 2.5f
         TroopType.RUNE_GOLEM -> stride * 3.5f
         else -> stride * 5.5f
     }
@@ -628,6 +636,129 @@ internal fun DrawScope.drawTroopModel25D(
                     }
                     drawCircle(SovereignGoldBright, wheelR * 0.25f, wc)
                 }
+            }
+
+            TroopType.WAR_CLERIC -> {
+                val robe = tintColor(Color(0xFFF3EFE6), flash, isSlowed)
+                val robeShade = tintColor(Color(0xFFD6CEC0), flash, isSlowed)
+                val mantle = tintColor(accent, flash, isSlowed)
+                val healGlow = if (flash) Color.White else EmeraldEco
+
+                // Marching boots beneath clerical vestments
+                drawOutlinedCircle(Offset(-r * 0.24f + stride * r * 0.22f, -r * 0.10f), r * 0.19f, RenderTokens.WoodDark, ink, outlineW * 0.7f)
+                drawOutlinedCircle(Offset(r * 0.22f - stride * r * 0.22f, -r * 0.10f), r * 0.19f, RenderTokens.WoodDark, ink, outlineW * 0.7f)
+
+                // Golden radiant halo behind hooded head
+                drawCircle(
+                    color = SovereignGoldBright.copy(alpha = 0.85f),
+                    radius = r * 0.46f,
+                    center = Offset(0f, -r * 1.24f),
+                    style = Stroke(width = (r * 0.10f).coerceAtLeast(1.5f))
+                )
+
+                // Flowing ivory-and-gold robe skirt
+                val robePath = Path().apply {
+                    moveTo(-r * 0.62f, -r * 0.16f)
+                    lineTo(-r * 0.44f, -r * 1.02f)
+                    lineTo(r * 0.44f, -r * 1.02f)
+                    lineTo(r * 0.62f, -r * 0.16f)
+                    close()
+                }
+                drawPath(robePath, brush = Brush.horizontalGradient(listOf(robe, robeShade), -r * 0.62f, r * 0.62f))
+                drawPath(robePath, ink, style = Stroke(width = outlineW, join = StrokeJoin.Round))
+
+                // Faction shoulder mantle & emerald healing cross crest
+                val stole = Path().apply {
+                    moveTo(-r * 0.48f, -r * 0.98f)
+                    lineTo(r * 0.48f, -r * 0.98f)
+                    lineTo(r * 0.32f, -r * 0.46f)
+                    lineTo(-r * 0.32f, -r * 0.46f)
+                    close()
+                }
+                drawFilledOutlinedPath(stole, mantle, ink, outlineW * 0.75f)
+                drawLine(healGlow, Offset(0f, -r * 0.88f), Offset(0f, -r * 0.56f), strokeWidth = (r * 0.12f).coerceAtLeast(1.7f), cap = StrokeCap.Round)
+                drawLine(healGlow, Offset(-r * 0.16f, -r * 0.72f), Offset(r * 0.16f, -r * 0.72f), strokeWidth = (r * 0.12f).coerceAtLeast(1.7f), cap = StrokeCap.Round)
+
+                // Hooded cleric head with warm glowing eyes
+                val headC = Offset(0f, -r * 1.22f)
+                drawOutlinedCircle(headC, r * 0.38f, robe, ink, outlineW * 0.9f)
+                drawCircle(Color(0xFF1E293B), r * 0.22f, Offset(headC.x + r * 0.08f, headC.y + r * 0.02f))
+                drawCircle(SovereignGoldBright, r * 0.07f, Offset(headC.x + r * 0.14f, headC.y))
+
+                // Radiant healing sun-staff held forward
+                val staffBase = Offset(r * 0.56f, -r * 0.18f)
+                val staffTop = Offset(r * 0.76f, -r * 1.44f - stride * r * 0.06f)
+                drawLine(ink, staffBase, staffTop, strokeWidth = (r * 0.16f).coerceAtLeast(2.2f), cap = StrokeCap.Round)
+                drawLine(SovereignGold, staffBase, staffTop, strokeWidth = (r * 0.08f).coerceAtLeast(1.2f), cap = StrokeCap.Round)
+                drawCircle(healGlow.copy(alpha = 0.42f), r * 0.34f, staffTop)
+                drawOutlinedCircle(staffTop, r * 0.20f, healGlow, ink, outlineW * 0.65f)
+                drawCircle(Color(0xFFFFFBEB), r * 0.09f, staffTop)
+            }
+
+            TroopType.IRON_BEHEMOTH -> {
+                val armorDark = tintColor(Color(0xFF1E2433), flash, isSlowed)
+                val armorMid = tintColor(Color(0xFF374151), flash, isSlowed)
+                val armorTrim = tintColor(SovereignGold, flash, isSlowed)
+                val furnace = if (flash) Color.White else PyreFlame
+
+                // Colossal armored greave feet
+                drawRoundRect(armorDark, Offset(-r * 0.66f, -r * 0.44f + stride * r * 0.10f), Size(r * 0.48f, r * 0.44f), CornerRadius(4f, 4f))
+                drawRoundRect(ink, Offset(-r * 0.66f, -r * 0.44f + stride * r * 0.10f), Size(r * 0.48f, r * 0.44f), CornerRadius(4f, 4f), style = Stroke(width = outlineW * 0.85f))
+                drawRoundRect(armorDark, Offset(r * 0.18f, -r * 0.44f - stride * r * 0.10f), Size(r * 0.48f, r * 0.44f), CornerRadius(4f, 4f))
+                drawRoundRect(ink, Offset(r * 0.18f, -r * 0.44f - stride * r * 0.10f), Size(r * 0.48f, r * 0.44f), CornerRadius(4f, 4f), style = Stroke(width = outlineW * 0.85f))
+
+                // Towering obsidian dreadnought chassis
+                val hull = Path().apply {
+                    moveTo(-r * 0.84f, -r * 0.34f)
+                    lineTo(-r * 1.02f, -r * 1.24f)
+                    lineTo(-r * 0.46f, -r * 1.62f)
+                    lineTo(r * 0.48f, -r * 1.62f)
+                    lineTo(r * 1.02f, -r * 1.24f)
+                    lineTo(r * 0.82f, -r * 0.34f)
+                    close()
+                }
+                drawPath(hull, brush = Brush.horizontalGradient(listOf(armorMid, armorDark, Color(0xFF111827)), -r * 1.02f, r * 1.02f))
+                drawPath(hull, ink, style = Stroke(width = outlineW, join = StrokeJoin.Round))
+
+                // Blazing molten furnace grate in chest + gilded trim
+                val coreC = Offset(0f, -r * 0.94f)
+                drawCircle(furnace.copy(alpha = 0.45f), r * 0.46f, coreC)
+                drawRoundRect(furnace, Offset(-r * 0.34f, -r * 1.14f), Size(r * 0.68f, r * 0.40f), CornerRadius(r * 0.14f, r * 0.14f))
+                drawRoundRect(PyreEmberGlow, Offset(-r * 0.22f, -r * 1.06f), Size(r * 0.44f, r * 0.24f), CornerRadius(r * 0.10f, r * 0.10f))
+                drawRoundRect(armorTrim, Offset(-r * 0.34f, -r * 1.14f), Size(r * 0.68f, r * 0.40f), CornerRadius(r * 0.14f, r * 0.14f), style = Stroke(width = (r * 0.08f).coerceAtLeast(1.4f)))
+
+                // Spiked bronze-trimmed pauldrons & colossal war-hammer arm
+                drawOutlinedCircle(Offset(-r * 0.92f, -r * 1.18f), r * 0.38f, armorMid, ink, outlineW * 0.85f)
+                drawOutlinedCircle(Offset(r * 0.92f, -r * 1.18f), r * 0.38f, armorDark, ink, outlineW * 0.85f)
+                drawCircle(armorTrim, r * 0.14f, Offset(-r * 0.92f, -r * 1.18f))
+                drawCircle(armorTrim, r * 0.14f, Offset(r * 0.92f, -r * 1.18f))
+
+                // Heavy forward war-hammer
+                val hammerGrip = Offset(r * 0.92f, -r * 0.66f + stride * r * 0.16f)
+                val hammerHead = Offset(r * 1.38f, -r * 1.24f + stride * r * 0.16f)
+                drawLine(ink, hammerGrip, hammerHead, strokeWidth = (r * 0.20f).coerceAtLeast(2.6f), cap = StrokeCap.Round)
+                drawLine(armorTrim, hammerGrip, hammerHead, strokeWidth = (r * 0.10f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
+                drawRoundRect(armorMid, Offset(hammerHead.x - r * 0.28f, hammerHead.y - r * 0.32f), Size(r * 0.56f, r * 0.44f), CornerRadius(4f, 4f))
+                drawRoundRect(ink, Offset(hammerHead.x - r * 0.28f, hammerHead.y - r * 0.32f), Size(r * 0.56f, r * 0.44f), CornerRadius(4f, 4f), style = Stroke(width = outlineW * 0.8f))
+
+                // Horned dreadnought great-helm with glowing magma visor
+                val helmC = Offset(0f, -r * 1.66f)
+                val hornL = Path().apply {
+                    moveTo(helmC.x - r * 0.30f, helmC.y - r * 0.10f)
+                    quadraticTo(helmC.x - r * 0.78f, helmC.y - r * 0.28f, helmC.x - r * 0.66f, helmC.y - r * 0.66f)
+                    lineTo(helmC.x - r * 0.24f, helmC.y - r * 0.30f)
+                    close()
+                }
+                val hornR = Path().apply {
+                    moveTo(helmC.x + r * 0.30f, helmC.y - r * 0.10f)
+                    quadraticTo(helmC.x + r * 0.78f, helmC.y - r * 0.28f, helmC.x + r * 0.66f, helmC.y - r * 0.66f)
+                    lineTo(helmC.x + r * 0.24f, helmC.y - r * 0.30f)
+                    close()
+                }
+                drawFilledOutlinedPath(hornL, SovereignGoldBright, ink, outlineW * 0.75f)
+                drawFilledOutlinedPath(hornR, SovereignGoldBright, ink, outlineW * 0.75f)
+                drawOutlinedCircle(helmC, r * 0.38f, armorDark, ink, outlineW * 0.9f)
+                drawLine(furnace, Offset(helmC.x - r * 0.16f, helmC.y), Offset(helmC.x + r * 0.26f, helmC.y), strokeWidth = (r * 0.12f).coerceAtLeast(1.8f), cap = StrokeCap.Round)
             }
         }
     }

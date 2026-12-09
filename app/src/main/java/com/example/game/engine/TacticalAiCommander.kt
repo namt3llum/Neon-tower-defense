@@ -91,7 +91,9 @@ class TacticalAiCommander(
                 val rivalSummonsOnPlayerLane = player.troops.filter { !it.isNeutralWave }
                 val hasStrongPush = rivalSummonsOnPlayerLane.size >= 3 ||
                     rivalSummonsOnPlayerLane.any {
-                        it.type == TroopType.RUNE_GOLEM || it.type == TroopType.SIEGE_RAM
+                        it.type == TroopType.RUNE_GOLEM ||
+                            it.type == TroopType.SIEGE_RAM ||
+                            it.type == TroopType.IRON_BEHEMOTH
                     }
                 if (hasStrongPush) {
                     commands.add(MatchCommand.ActivatePower(Side.RIVAL, CommanderPower.WAR_CRY))
@@ -163,32 +165,46 @@ class TacticalAiCommander(
             }
         }
 
-        // 3. Hard & Sovereign AI occasionally bank gold for a Siege Ram push if unlocked and stable
+        // 3. Hard & Sovereign AI occasionally bank gold for a Siege Ram / Obsidian Behemoth push if unlocked and stable
+        val heavyFinisher = if (TroopType.IRON_BEHEMOTH.isUnlocked(state.currentRound) && ai.incomePerTick >= 90) {
+            TroopType.IRON_BEHEMOTH
+        } else {
+            TroopType.SIEGE_RAM
+        }
         if ((difficulty == AiDifficulty.HARD || difficulty == AiDifficulty.SOVEREIGN) &&
-            TroopType.SIEGE_RAM.isUnlocked(state.currentRound) &&
+            heavyFinisher.isUnlocked(state.currentRound) &&
             state.elapsedSeconds > 140f &&
             !needsDefense &&
             actionsUsed < maxActions
         ) {
-            val rushChance = if (difficulty == AiDifficulty.SOVEREIGN) 0.26f else 0.20f
+            val rushChance = if (difficulty == AiDifficulty.SOVEREIGN) 0.28f else 0.22f
             if (!rushReserveMode && ai.incomePerTick >= 40 && random.nextFloat() < rushChance) {
                 rushReserveMode = true
             }
             if (rushReserveMode) {
-                if (projectedGold >= TroopType.SIEGE_RAM.cost && canSend(projectedCooldowns, TroopType.SIEGE_RAM)) {
-                    commands.add(MatchCommand.SummonTroop(Side.RIVAL, TroopType.SIEGE_RAM))
-                    projectedGold -= TroopType.SIEGE_RAM.cost
-                    projectedCooldowns[TroopType.SIEGE_RAM] = TroopType.SIEGE_RAM.sendCooldown
+                if (projectedGold >= heavyFinisher.cost && canSend(projectedCooldowns, heavyFinisher)) {
+                    commands.add(MatchCommand.SummonTroop(Side.RIVAL, heavyFinisher))
+                    projectedGold -= heavyFinisher.cost
+                    projectedCooldowns[heavyFinisher] = heavyFinisher.sendCooldownForRound(state.currentRound)
                     rushReserveMode = false
                     actionsUsed++
-                    // Follow up with a Wolf Rider if unlocked and affordable
-                    if (actionsUsed < maxActions &&
-                        TroopType.WOLF_RIDER.isUnlocked(state.currentRound) &&
+                    // Follow up with a Battle Cleric (to heal the finisher) or Wolf Rider if affordable
+                    val escort = if (TroopType.WAR_CLERIC.isUnlocked(state.currentRound) &&
+                        projectedGold >= TroopType.WAR_CLERIC.cost &&
+                        canSend(projectedCooldowns, TroopType.WAR_CLERIC)
+                    ) {
+                        TroopType.WAR_CLERIC
+                    } else if (TroopType.WOLF_RIDER.isUnlocked(state.currentRound) &&
                         projectedGold >= TroopType.WOLF_RIDER.cost &&
                         canSend(projectedCooldowns, TroopType.WOLF_RIDER)
                     ) {
-                        commands.add(MatchCommand.SummonTroop(Side.RIVAL, TroopType.WOLF_RIDER))
-                        projectedGold -= TroopType.WOLF_RIDER.cost
+                        TroopType.WOLF_RIDER
+                    } else {
+                        null
+                    }
+                    if (actionsUsed < maxActions && escort != null) {
+                        commands.add(MatchCommand.SummonTroop(Side.RIVAL, escort))
+                        projectedGold -= escort.cost
                     }
                     return commands
                 } else {
@@ -215,7 +231,7 @@ class TacticalAiCommander(
             if (troopToSend != null) {
                 commands.add(MatchCommand.SummonTroop(Side.RIVAL, troopToSend))
                 projectedGold -= troopToSend.cost
-                projectedCooldowns[troopToSend] = troopToSend.sendCooldown
+                projectedCooldowns[troopToSend] = troopToSend.sendCooldownForRound(state.currentRound)
                 actionsUsed++
             }
         }
@@ -409,8 +425,14 @@ class TacticalAiCommander(
         isAtMaxIncome: Boolean
     ): TroopType? {
         val candidates = buildList {
+            if (elapsedSeconds > 160f && difficulty != AiDifficulty.EASY) {
+                add(TroopType.IRON_BEHEMOTH)
+            }
             if (elapsedSeconds > 65f && difficulty != AiDifficulty.EASY) {
                 add(TroopType.SIEGE_RAM)
+            }
+            if (elapsedSeconds > 50f && random.nextFloat() < 0.35f) {
+                add(TroopType.WAR_CLERIC)
             }
             if (elapsedSeconds > 35f &&
                 (!playerHasAntiArmor || difficulty == AiDifficulty.HARD || difficulty == AiDifficulty.SOVEREIGN || isAtMaxIncome)
