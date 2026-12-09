@@ -50,8 +50,8 @@ import com.example.game.model.GameCatalog
 import com.example.game.model.TowerType
 import com.example.game.model.TroopType
 import com.example.ui.battle.TowerVisualPreview
+import com.example.ui.battle.TroopVisualPreview
 import com.example.ui.battle.accentColor
-import com.example.ui.battle.icon
 import com.example.ui.battle.tintColor
 import com.example.ui.theme.ArcaneViolet
 import com.example.ui.theme.BombardEmber
@@ -505,14 +505,14 @@ private fun TroopCodexCard(troop: TroopType) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = tint.copy(alpha = 0.16f),
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(46.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = troop.icon(),
-                                contentDescription = troop.title,
-                                tint = tint,
-                                modifier = Modifier.size(24.dp)
+                            TroopVisualPreview(
+                                type = troop,
+                                modifier = Modifier.size(40.dp),
+                                isNeutralWave = false,
+                                isPlayerSummon = true
                             )
                         }
                     }

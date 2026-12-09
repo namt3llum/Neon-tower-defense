@@ -86,6 +86,20 @@ object ArenaMapLayout {
         }
         return pathPoints.last()
     }
+
+    /**
+     * Returns a unit direction vector tangent to the S-curve road at [progress],
+     * smoothed across corners via a short look-behind/look-ahead chord so marching models turn fluidly.
+     */
+    fun sampleDirection(progress: Float): Vec2 {
+        val delta = 0.014f
+        val p0 = samplePosition((progress - delta).coerceIn(0f, 1f))
+        val p1 = samplePosition((progress + delta).coerceIn(0f, 1f))
+        val dx = p1.x - p0.x
+        val dy = p1.y - p0.y
+        val len = hypot(dx, dy)
+        return if (len > 0.0001f) Vec2(dx / len, dy / len) else Vec2(1f, 0f)
+    }
 }
 
 data class TowerEntity(

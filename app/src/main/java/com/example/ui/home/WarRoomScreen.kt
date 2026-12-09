@@ -24,6 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -42,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -50,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.audio.AudioSettings
 import com.example.data.CareerStats
 import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
@@ -70,7 +76,10 @@ import com.example.ui.theme.SovereignGoldBright
 fun WarRoomScreen(
     careerStats: CareerStats,
     onStartMatch: (AiDifficulty) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    audioSettings: AudioSettings = AudioSettings(),
+    onToggleMusic: () -> Unit = {},
+    onToggleSfx: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -87,7 +96,11 @@ fun WarRoomScreen(
         ) {
             // 1. Hero Kingdom Clash Banner
             item {
-                WarRoomHeroHeader()
+                WarRoomHeroHeader(
+                    audioSettings = audioSettings,
+                    onToggleMusic = onToggleMusic,
+                    onToggleSfx = onToggleSfx
+                )
             }
 
             // 2. Career Campaign Record Bar
@@ -139,7 +152,11 @@ fun WarRoomScreen(
 }
 
 @Composable
-private fun WarRoomHeroHeader() {
+private fun WarRoomHeroHeader(
+    audioSettings: AudioSettings,
+    onToggleMusic: () -> Unit,
+    onToggleSfx: () -> Unit
+) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -164,6 +181,31 @@ private fun WarRoomHeroHeader() {
                     )
                 )
         )
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WarRoomAudioPill(
+                icon = if (audioSettings.musicEnabled) Icons.Filled.MusicNote else Icons.Filled.MusicOff,
+                label = "Music",
+                enabled = audioSettings.musicEnabled,
+                contentDescription = if (audioSettings.musicEnabled) "Mute music" else "Enable music",
+                onClick = onToggleMusic,
+                modifier = Modifier.testTag("war_room_music_toggle")
+            )
+            WarRoomAudioPill(
+                icon = if (audioSettings.sfxEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                label = "SFX",
+                enabled = audioSettings.sfxEnabled,
+                contentDescription = if (audioSettings.sfxEnabled) "Mute sound effects" else "Enable sound effects",
+                onClick = onToggleSfx,
+                modifier = Modifier.testTag("war_room_sfx_toggle")
+            )
+        }
         Surface(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -208,6 +250,46 @@ private fun WarRoomHeroHeader() {
                 text = "Fortify your bastion. Summon siege legions to fuel your gold income.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = ParchmentInk.copy(alpha = 0.82f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun WarRoomAudioPill(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = if (enabled) ObsidianNight.copy(alpha = 0.80f) else ObsidianNight.copy(alpha = 0.68f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) SovereignGold.copy(alpha = 0.60f) else SlateBorder.copy(alpha = 0.75f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) SovereignGoldBright else MutedSilver.copy(alpha = 0.65f),
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (enabled) ParchmentInk.copy(alpha = 0.92f) else MutedSilver.copy(alpha = 0.72f),
+                maxLines = 1
             )
         }
     }

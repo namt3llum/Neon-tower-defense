@@ -36,6 +36,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
@@ -46,6 +48,8 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
@@ -70,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -83,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.audio.AudioSettings
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.BattleState
 import com.example.game.model.GameCatalog
@@ -126,7 +132,10 @@ fun BattleScreen(
     onToggleSpeed: () -> Unit,
     onSetPaused: (Boolean) -> Unit,
     onRestart: () -> Unit,
-    onExitToWarRoom: () -> Unit
+    onExitToWarRoom: () -> Unit,
+    audioSettings: AudioSettings = AudioSettings(),
+    onToggleMusic: () -> Unit = {},
+    onToggleSfx: () -> Unit = {}
 ) {
     BackHandler {
         when {
@@ -139,6 +148,16 @@ fun BattleScreen(
 
     val isAnimating = !state.isPaused && !state.isFinished
     val isCurrentOvertime = !state.isPrepPhase && GameCatalog.roundWaveSpec(state.currentRound).isOvertime
+    val isAudioActive = audioSettings.musicEnabled || audioSettings.sfxEnabled
+    val onToggleQuickMute: () -> Unit = {
+        if (isAudioActive) {
+            if (audioSettings.musicEnabled) onToggleMusic()
+            if (audioSettings.sfxEnabled) onToggleSfx()
+        } else {
+            onToggleMusic()
+            onToggleSfx()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -158,6 +177,8 @@ fun BattleScreen(
                     CenterBattleStrip(
                         state = state,
                         isCurrentOvertime = isCurrentOvertime,
+                        isAudioActive = isAudioActive,
+                        onToggleQuickMute = onToggleQuickMute,
                         onToggleSpeed = onToggleSpeed,
                         onPause = { onSetPaused(true) }
                     )
@@ -255,10 +276,12 @@ fun BattleScreen(
                             .padding(horizontal = 8.dp)
                     )
 
-                    // 3. Center Battle Horizon Strip (Round/Wave Preview, Passive Drop Bar, Speed, Pause)
+                    // 3. Center Battle Horizon Strip (Round/Wave Preview, Passive Drop Bar, Speed, Audio, Pause)
                     CenterBattleStrip(
                         state = state,
                         isCurrentOvertime = isCurrentOvertime,
+                        isAudioActive = isAudioActive,
+                        onToggleQuickMute = onToggleQuickMute,
                         onToggleSpeed = onToggleSpeed,
                         onPause = { onSetPaused(true) }
                     )
@@ -321,6 +344,9 @@ fun BattleScreen(
         if (state.isPaused && !state.isFinished) {
             PauseOverlayDialog(
                 commanderName = state.difficulty.commanderName,
+                audioSettings = audioSettings,
+                onToggleMusic = onToggleMusic,
+                onToggleSfx = onToggleSfx,
                 onResume = { onSetPaused(false) },
                 onRestart = onRestart,
                 onSurrender = onExitToWarRoom
@@ -532,6 +558,8 @@ private fun RivalHudBar(
 private fun CenterBattleStrip(
     state: BattleState,
     isCurrentOvertime: Boolean,
+    isAudioActive: Boolean,
+    onToggleQuickMute: () -> Unit,
     onToggleSpeed: () -> Unit,
     onPause: () -> Unit
 ) {
@@ -574,10 +602,10 @@ private fun CenterBattleStrip(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Match clock & round status chip
-            Column(modifier = Modifier.width(74.dp)) {
+            Column(modifier = Modifier.width(70.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -617,8 +645,11 @@ private fun CenterBattleStrip(
                             fontWeight = FontWeight.Bold
                         ),
                         color = if (incomeFlashing) SovereignGoldBright else SovereignGold,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = "+${state.player.incomePerTick}g",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -658,7 +689,7 @@ private fun CenterBattleStrip(
             Surface(
                 onClick = onToggleSpeed,
                 modifier = Modifier
-                    .size(width = 48.dp, height = 34.dp)
+                    .size(width = 46.dp, height = 34.dp)
                     .testTag("speed_toggle_button"),
                 shape = RoundedCornerShape(8.dp),
                 color = if (state.speedMultiplier == 2) SovereignGold else SlateSurfaceHigh,
@@ -684,11 +715,38 @@ private fun CenterBattleStrip(
                 }
             }
 
+            // Quick Audio Mute Toggle
+            Surface(
+                onClick = onToggleQuickMute,
+                modifier = Modifier
+                    .size(width = 34.dp, height = 34.dp)
+                    .testTag("battle_audio_toggle"),
+                shape = RoundedCornerShape(8.dp),
+                color = SlateSurfaceHigh,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isAudioActive) SovereignGold.copy(alpha = 0.50f) else SlateBorder
+                )
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isAudioActive) {
+                            Icons.AutoMirrored.Filled.VolumeUp
+                        } else {
+                            Icons.AutoMirrored.Filled.VolumeOff
+                        },
+                        contentDescription = if (isAudioActive) "Mute audio" else "Unmute audio",
+                        tint = if (isAudioActive) SovereignGoldBright else MutedSilver,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
             // Pause Button
             Surface(
                 onClick = onPause,
                 modifier = Modifier
-                    .size(width = 40.dp, height = 34.dp)
+                    .size(width = 36.dp, height = 34.dp)
                     .testTag("pause_button"),
                 shape = RoundedCornerShape(8.dp),
                 color = SlateSurfaceHigh,
@@ -996,7 +1054,7 @@ private fun SummonTroopsDock(
                     enabled = canSummon,
                     modifier = Modifier
                         .weight(1f)
-                        .height(82.dp)
+                        .height(86.dp)
                         .testTag("summon_${troop.name.lowercase()}"),
                     shape = RoundedCornerShape(10.dp),
                     color = when {
@@ -1010,21 +1068,32 @@ private fun SummonTroopsDock(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 2.dp, vertical = 5.dp),
+                                .padding(horizontal = 2.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = if (isUnlocked) troop.icon() else Icons.Filled.Lock,
-                                contentDescription = troop.title,
-                                tint = when {
-                                    !isUnlocked -> MutedSilver.copy(alpha = 0.45f)
-                                    canSummon -> troop.tintColor()
-                                    lowGold -> troop.tintColor().copy(alpha = 0.5f)
-                                    else -> MutedSilver.copy(alpha = 0.55f)
-                                },
-                                modifier = Modifier.size(18.dp)
-                            )
+                            if (isUnlocked) {
+                                TroopVisualPreview(
+                                    type = troop,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .alpha(if (canSummon) 1f else 0.55f),
+                                    isNeutralWave = false,
+                                    isPlayerSummon = true
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.size(28.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = troop.title,
+                                        tint = MutedSilver.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = cardLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
@@ -1624,6 +1693,9 @@ private fun InspectTowerDock(
 @Composable
 private fun PauseOverlayDialog(
     commanderName: String,
+    audioSettings: AudioSettings,
+    onToggleMusic: () -> Unit,
+    onToggleSfx: () -> Unit,
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onSurrender: () -> Unit
@@ -1665,7 +1737,35 @@ private fun PauseOverlayDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MutedSilver
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PauseAudioToggleButton(
+                        icon = if (audioSettings.musicEnabled) Icons.Filled.MusicNote else Icons.Filled.MusicOff,
+                        label = if (audioSettings.musicEnabled) "Music ON" else "Music OFF",
+                        enabled = audioSettings.musicEnabled,
+                        onClick = onToggleMusic,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pause_music_toggle")
+                    )
+                    PauseAudioToggleButton(
+                        icon = if (audioSettings.sfxEnabled) {
+                            Icons.AutoMirrored.Filled.VolumeUp
+                        } else {
+                            Icons.AutoMirrored.Filled.VolumeOff
+                        },
+                        label = if (audioSettings.sfxEnabled) "SFX ON" else "SFX OFF",
+                        enabled = audioSettings.sfxEnabled,
+                        onClick = onToggleSfx,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pause_sfx_toggle")
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = onResume,
                     modifier = Modifier
@@ -1704,6 +1804,46 @@ private fun PauseOverlayDialog(
                     Text(stringResource(R.string.action_surrender), color = CrimsonBanner)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PauseAudioToggleButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = if (enabled) SovereignGold.copy(alpha = 0.16f) else SlateSurfaceHigh,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) SovereignGold.copy(alpha = 0.65f) else SlateBorder
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (enabled) SovereignGoldBright else MutedSilver,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = if (enabled) ParchmentInk else MutedSilver,
+                maxLines = 1
+            )
         }
     }
 }

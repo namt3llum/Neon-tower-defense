@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,6 +66,7 @@ import com.example.ui.theme.RoyalAzure
 import com.example.ui.theme.RoyalAzureGlow
 import com.example.ui.theme.SovereignGold
 import com.example.ui.theme.SovereignGoldBright
+import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -74,12 +77,207 @@ import kotlin.math.sin
 private val StandardWaveAmber = Color(0xFFF59E0B)
 private val StandardWaveTrim = Color(0xFFD97706)
 private val RefundParchmentGold = Color(0xFFFDE68A)
+private val ModelInk = Color(0xEE0B0F1A)
+
+private data class CobblePiece(
+    val alongOffset: Float,
+    val crossOffset: Float,
+    val lengthScale: Float,
+    val widthScale: Float,
+    val shadeDelta: Float
+)
+
+private data class CobbleStation(
+    val pos: Vec2,
+    val dir: Vec2,
+    val pieces: List<CobblePiece>
+)
+
+private data class RoadChevronSample(
+    val pos: Vec2,
+    val dir: Vec2
+)
+
+private data class TerrainLandmark(
+    val pos: Vec2,
+    val scale: Float,
+    val rotationSeed: Float,
+    val variant: Int
+)
+
+private data class GroundScatterProp(
+    val pos: Vec2,
+    val scale: Float,
+    val seed: Float,
+    val kind: Int
+)
+
+private data class ArenaStaticDecor(
+    val cobbleStations: List<CobbleStation>,
+    val roadChevrons: List<RoadChevronSample>,
+    val landmarks: List<TerrainLandmark>,
+    val scatterProps: List<GroundScatterProp>
+)
+
+private fun buildArenaStaticDecor(): ArenaStaticDecor {
+    var rngState = 0x5EED4A91L
+    fun nextFloat(): Float {
+        rngState = (rngState * 1664525L + 1013904223L) and 0x7FFFFFFFL
+        return (rngState and 0xFFFFFL).toFloat() / 0x100000.toFloat()
+    }
+
+    // 1. Sample 42 cobblestone stations cleanly oriented along ArenaMapLayout
+    val stationCount = 42
+    val cobbleStations = ArrayList<CobbleStation>(stationCount)
+    for (i in 0 until stationCount) {
+        val progress = 0.025f + (i.toFloat() / (stationCount - 1).toFloat()) * 0.95f
+        val pos = ArenaMapLayout.samplePosition(progress)
+        val dir = ArenaMapLayout.sampleDirection(progress)
+        val pieces = if (i % 2 == 0) {
+            listOf(
+                CobblePiece(
+                    alongOffset = (nextFloat() - 0.5f) * 0.08f,
+                    crossOffset = -0.24f + (nextFloat() - 0.5f) * 0.06f,
+                    lengthScale = 0.25f + nextFloat() * 0.08f,
+                    widthScale = 0.23f + nextFloat() * 0.06f,
+                    shadeDelta = (nextFloat() - 0.5f) * 2f
+                ),
+                CobblePiece(
+                    alongOffset = (nextFloat() - 0.5f) * 0.08f,
+                    crossOffset = 0.24f + (nextFloat() - 0.5f) * 0.06f,
+                    lengthScale = 0.25f + nextFloat() * 0.08f,
+                    widthScale = 0.23f + nextFloat() * 0.06f,
+                    shadeDelta = (nextFloat() - 0.5f) * 2f
+                )
+            )
+        } else {
+            listOf(
+                CobblePiece(
+                    alongOffset = (nextFloat() - 0.5f) * 0.06f,
+                    crossOffset = (nextFloat() - 0.5f) * 0.05f,
+                    lengthScale = 0.28f + nextFloat() * 0.06f,
+                    widthScale = 0.28f + nextFloat() * 0.06f,
+                    shadeDelta = 0.35f + nextFloat() * 0.5f
+                ),
+                CobblePiece(
+                    alongOffset = (nextFloat() - 0.5f) * 0.08f,
+                    crossOffset = -0.35f + (nextFloat() - 0.5f) * 0.04f,
+                    lengthScale = 0.20f + nextFloat() * 0.06f,
+                    widthScale = 0.15f + nextFloat() * 0.04f,
+                    shadeDelta = -0.5f + nextFloat() * 0.6f
+                ),
+                CobblePiece(
+                    alongOffset = (nextFloat() - 0.5f) * 0.08f,
+                    crossOffset = 0.35f + (nextFloat() - 0.5f) * 0.04f,
+                    lengthScale = 0.20f + nextFloat() * 0.06f,
+                    widthScale = 0.15f + nextFloat() * 0.04f,
+                    shadeDelta = -0.5f + nextFloat() * 0.6f
+                )
+            )
+        }
+        cobbleStations.add(CobbleStation(pos = pos, dir = dir, pieces = pieces))
+    }
+
+    // 2. Subtle directional travel chevrons centered on each straight stretch of the S-curve
+    val chevronProgresses = listOf(0.08f, 0.22f, 0.33f, 0.50f, 0.67f, 0.78f, 0.89f)
+    val roadChevrons = chevronProgresses.map { prog ->
+        RoadChevronSample(
+            pos = ArenaMapLayout.samplePosition(prog),
+            dir = ArenaMapLayout.sampleDirection(prog)
+        )
+    }
+
+    // 3. Curated perimeter landmarks (multi-tiered evergreen pines / faceted obsidian crags)
+    val landmarks = listOf(
+        TerrainLandmark(Vec2(0.055f, 0.70f), scale = 1.04f, rotationSeed = 0.2f, variant = 0),
+        TerrainLandmark(Vec2(0.095f, 0.84f), scale = 1.15f, rotationSeed = 1.1f, variant = 1),
+        TerrainLandmark(Vec2(0.042f, 0.90f), scale = 0.82f, rotationSeed = 2.4f, variant = 2),
+        TerrainLandmark(Vec2(0.055f, 0.51f), scale = 0.88f, rotationSeed = 0.8f, variant = 1),
+        TerrainLandmark(Vec2(0.16f, 0.085f), scale = 0.96f, rotationSeed = 1.7f, variant = 0),
+        TerrainLandmark(Vec2(0.24f, 0.075f), scale = 0.78f, rotationSeed = 2.9f, variant = 2),
+        TerrainLandmark(Vec2(0.385f, 0.085f), scale = 0.86f, rotationSeed = 0.5f, variant = 1),
+        TerrainLandmark(Vec2(0.585f, 0.085f), scale = 0.90f, rotationSeed = 2.1f, variant = 0),
+        TerrainLandmark(Vec2(0.945f, 0.55f), scale = 1.00f, rotationSeed = 1.4f, variant = 1),
+        TerrainLandmark(Vec2(0.935f, 0.77f), scale = 1.12f, rotationSeed = 0.3f, variant = 0),
+        TerrainLandmark(Vec2(0.895f, 0.90f), scale = 0.86f, rotationSeed = 2.6f, variant = 2),
+        TerrainLandmark(Vec2(0.295f, 0.91f), scale = 0.80f, rotationSeed = 1.9f, variant = 2),
+        TerrainLandmark(Vec2(0.68f, 0.91f), scale = 0.84f, rotationSeed = 0.7f, variant = 1)
+    )
+
+    // 4. Deterministically scattered rocks/crystals, wildflowers/ember cracks, and grass/ash props
+    val scatterProps = ArrayList<GroundScatterProp>(28)
+    var attempts = 0
+    while (scatterProps.size < 26 && attempts < 220) {
+        attempts++
+        val candidate = Vec2(
+            x = 0.05f + nextFloat() * 0.90f,
+            y = 0.06f + nextFloat() * 0.88f
+        )
+        if (!isClearOfGameplay(candidate, landmarks, scatterProps)) continue
+        val roll = nextFloat()
+        val kind = when {
+            roll < 0.36f -> 0 // mossy rock / obsidian crystal shard
+            roll < 0.72f -> 1 // wildflower cluster / glowing ember crack
+            else -> 2         // grass tuft / slate ash rubble
+        }
+        scatterProps.add(
+            GroundScatterProp(
+                pos = candidate,
+                scale = 0.78f + nextFloat() * 0.45f,
+                seed = nextFloat(),
+                kind = kind
+            )
+        )
+    }
+
+    return ArenaStaticDecor(
+        cobbleStations = cobbleStations,
+        roadChevrons = roadChevrons,
+        landmarks = landmarks,
+        scatterProps = scatterProps
+    )
+}
+
+private fun pointToSegmentDistance(p: Vec2, a: Vec2, b: Vec2): Float {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val lenSq = dx * dx + dy * dy
+    if (lenSq < 0.00001f) return p.distanceTo(a)
+    val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq).coerceIn(0f, 1f)
+    val projX = a.x + dx * t
+    val projY = a.y + dy * t
+    return hypot(p.x - projX, p.y - projY)
+}
+
+private fun isClearOfGameplay(
+    p: Vec2,
+    landmarks: List<TerrainLandmark>,
+    existing: List<GroundScatterProp>
+): Boolean {
+    if (p.distanceTo(ArenaMapLayout.spawnGate) < 0.135f) return false
+    if (p.distanceTo(ArenaMapLayout.castleGate) < 0.145f) return false
+    for (plot in ArenaMapLayout.buildPlots) {
+        if (p.distanceTo(plot) < 0.098f) return false
+    }
+    val pts = ArenaMapLayout.pathPoints
+    for (i in 1 until pts.size) {
+        if (pointToSegmentDistance(p, pts[i - 1], pts[i]) < 0.088f) return false
+    }
+    for (lm in landmarks) {
+        if (p.distanceTo(lm.pos) < 0.062f) return false
+    }
+    for (prop in existing) {
+        if (p.distanceTo(prop.pos) < 0.068f) return false
+    }
+    return true
+}
 
 /**
  * Custom Jetpack Compose Canvas rendering one kingdom's tabletop battlefield:
- * terrain contours, winding cobblestone road, spawn gate with queue indicator, castle bastion,
- * 8 tactical build plots, upgradeable fantasy towers, distinct standard-wave vs. summoned troops,
- * homing projectiles, and clamped combat/economy visual effects.
+ * painterly layered terrain with contours & props, cobblestone road with oriented paving stones,
+ * carved runic spawn portal, multi-tower royal citadel keep, beveled octagonal build plots,
+ * shaded 4-tier fantasy towers, animated directional troop models, homing projectiles,
+ * and clamped combat/economy visual effects.
  */
 @Composable
 fun BattleArenaCanvas(
@@ -91,9 +289,11 @@ fun BattleArenaCanvas(
     modifier: Modifier = Modifier,
     isAnimating: Boolean = true
 ) {
-    val pulsePhase = if (isAnimating) {
+    val pulsePhase: Float
+    val spinPhase: Float
+    if (isAnimating) {
         val infiniteTransition = rememberInfiniteTransition(label = "arena_pulse")
-        val animated by infiniteTransition.animateFloat(
+        val animatedPulse by infiniteTransition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -102,10 +302,23 @@ fun BattleArenaCanvas(
             ),
             label = "plot_glow_phase"
         )
-        animated
+        val animatedSpin by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "arena_spin_phase"
+        )
+        pulsePhase = animatedPulse
+        spinPhase = animatedSpin
     } else {
-        0.5f
+        pulsePhase = 0.5f
+        spinPhase = 0f
     }
+
+    val staticDecor = remember { buildArenaStaticDecor() }
 
     val floatingTextPaint = remember {
         Paint().apply {
@@ -148,10 +361,10 @@ fun BattleArenaCanvas(
             .then(tapModifier)
     ) {
         val isPlayer = kingdom.side == Side.PLAYER
-        drawTerrainBackdrop(isPlayer)
-        drawCobblestoneRoad(isPlayer)
-        drawSpawnGate(kingdom, isPlayer, pulsePhase, floatingTextPaint)
-        drawCastleFortress(kingdom, isPlayer, pulsePhase)
+        drawTerrainBackdrop(isPlayer, staticDecor, pulsePhase)
+        drawCobblestoneRoad(isPlayer, staticDecor)
+        drawSpawnGate(kingdom, isPlayer, pulsePhase, spinPhase, floatingTextPaint)
+        drawCastleFortress(kingdom, isPlayer, pulsePhase, spinPhase)
 
         // Draw range preview ring under towers so towers remain crisp on top
         if (isInteractive && selectedPlotIndex != null && selectedPlotIndex in ArenaMapLayout.buildPlots.indices) {
@@ -257,13 +470,83 @@ fun TowerVisualPreview(
     }
 }
 
+/**
+ * Standalone miniature preview rendering the exact animated directional battlefield model
+ * for any [TroopType], shared across the Summon Troops dock and Codex showcase.
+ */
+@Composable
+fun TroopVisualPreview(
+    type: TroopType,
+    modifier: Modifier = Modifier,
+    isNeutralWave: Boolean = false,
+    isPlayerSummon: Boolean = true
+) {
+    Canvas(modifier = modifier) {
+        val unit = min(size.width, size.height)
+        val center = Offset(size.width * 0.50f, size.height * 0.52f)
+        val factionColor = when {
+            isNeutralWave -> StandardWaveAmber
+            isPlayerSummon -> RoyalAzure
+            else -> CrimsonBanner
+        }
+        val factionGlow = when {
+            isNeutralWave -> SovereignGoldBright
+            isPlayerSummon -> RoyalAzureGlow
+            else -> CrimsonGlow
+        }
+        val radius = unit * when (type) {
+            TroopType.GOBLIN_RAIDER -> 0.36f
+            TroopType.IRON_FOOTMAN -> 0.36f
+            TroopType.WOLF_RIDER -> 0.32f
+            TroopType.RUNE_GOLEM -> 0.35f
+            TroopType.SIEGE_RAM -> 0.32f
+        }
+
+        // Subtle tabletop pedestal glow & contact shadow so miniature pops cleanly on UI cards
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(factionGlow.copy(alpha = 0.24f), Color.Transparent),
+                center = center,
+                radius = radius * 1.48f
+            ),
+            radius = radius * 1.48f,
+            center = center
+        )
+        drawOval(
+            color = Color(0x5A050812),
+            topLeft = Offset(center.x - radius * 0.95f, center.y + radius * 0.34f),
+            size = Size(radius * 1.90f, radius * 0.68f)
+        )
+
+        drawTroopModel(
+            center = center,
+            radius = radius,
+            type = type,
+            facingDegrees = -12f,
+            walkPhase = 0.55f,
+            factionColor = factionColor,
+            factionGlow = factionGlow,
+            isNeutralWave = isNeutralWave,
+            isSlowed = false,
+            hitFlash = 0f
+        )
+    }
+}
+
 private fun DrawScope.toPx(v: Vec2): Offset = Offset(v.x * size.width, v.y * size.height)
 
 private fun DrawScope.aspectCorrectAngle(normalizedAngle: Float): Float =
     atan2(sin(normalizedAngle) * size.height, cos(normalizedAngle) * size.width)
 
-private fun DrawScope.drawTerrainBackdrop(isPlayer: Boolean) {
-    val brush = if (isPlayer) {
+private fun DrawScope.drawTerrainBackdrop(
+    isPlayer: Boolean,
+    decor: ArenaStaticDecor,
+    pulsePhase: Float
+) {
+    val unit = min(size.width, size.height)
+
+    // 1. Rich layered base terrain gradient
+    val baseBrush = if (isPlayer) {
         Brush.verticalGradient(
             colors = listOf(PlayerMeadowLight, PlayerMeadowMid, PlayerMeadowDeep)
         )
@@ -272,61 +555,375 @@ private fun DrawScope.drawTerrainBackdrop(isPlayer: Boolean) {
             colors = listOf(RivalMoorDeep, RivalMoorMid, RivalMoorLight)
         )
     }
-    drawRect(brush = brush)
+    drawRect(brush = baseBrush)
 
-    // Soft rolling topography hills for painterly depth
-    val hillColor = if (isPlayer) Color(0x18A7F3D0) else Color(0x14C084FC)
-    drawOval(
-        color = hillColor,
-        topLeft = Offset(-size.width * 0.1f, size.height * 0.55f),
-        size = Size(size.width * 0.45f, size.height * 0.65f)
-    )
-    drawOval(
-        color = hillColor,
-        topLeft = Offset(size.width * 0.62f, -size.height * 0.25f),
-        size = Size(size.width * 0.48f, size.height * 0.6f)
+    // Atmospheric directional sunlight (Player) vs. deep volcanic twilight wash (Rival)
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = if (isPlayer) {
+                listOf(Color(0x28D9F99D), Color(0x0E86EFAC), Color.Transparent)
+            } else {
+                listOf(Color(0x22EF4444), Color(0x167E22CE), Color.Transparent)
+            },
+            center = if (isPlayer) Offset(size.width * 0.18f, size.height * 0.14f)
+            else Offset(size.width * 0.84f, size.height * 0.86f),
+            radius = max(size.width, size.height) * 0.78f
+        )
     )
 
-    // Decorative corner pines (Player) or twilight crags (Rival) tucked outside path & all 8 plots
-    val decorPositions = listOf(
-        Vec2(0.06f, 0.72f),
-        Vec2(0.09f, 0.85f),
-        Vec2(0.93f, 0.79f),
-        Vec2(0.94f, 0.57f),
-        Vec2(0.15f, 0.08f)
-    )
-    val unit = min(size.width, size.height)
-    decorPositions.forEach { pos ->
-        val c = toPx(pos)
-        if (isPlayer) {
-            drawCircle(
-                color = Color(0xFF153322),
-                radius = unit * 0.042f,
-                center = c + Offset(2f, 3f)
+    // 2. Layered rolling hills + topographic elevation contour arcs
+    val hillFillA = if (isPlayer) Color(0x1EA7F3D0) else Color(0x18C084FC)
+    val hillFillB = if (isPlayer) Color(0x1814532D) else Color(0x26120B1C)
+    val contourStroke = if (isPlayer) Color(0x1FE6F7EC) else Color(0x1FD8B4FE)
+
+    // Lower-left elevated knoll
+    val hill1TopLeft = Offset(-size.width * 0.12f, size.height * 0.54f)
+    val hill1Size = Size(size.width * 0.46f, size.height * 0.66f)
+    drawOval(color = hillFillA, topLeft = hill1TopLeft, size = hill1Size)
+    for (ring in 0..2) {
+        val inset = ring * unit * 0.055f
+        val w = hill1Size.width - inset * 2f
+        val h = hill1Size.height - inset * 2f
+        if (w > 4f && h > 4f) {
+            drawOval(
+                color = contourStroke.copy(alpha = contourStroke.alpha * (1f - ring * 0.22f)),
+                topLeft = Offset(hill1TopLeft.x + inset, hill1TopLeft.y + inset),
+                size = Size(w, h),
+                style = Stroke(width = 1.4f)
             )
-            drawCircle(
-                color = Color(0xFF215236),
-                radius = unit * 0.036f,
-                center = c
-            )
-            drawCircle(
-                color = Color(0xFF33784E),
-                radius = unit * 0.020f,
-                center = c - Offset(unit * 0.008f, unit * 0.008f)
-            )
-        } else {
-            val crag = Path().apply {
-                moveTo(c.x, c.y - unit * 0.04f)
-                lineTo(c.x + unit * 0.035f, c.y + unit * 0.028f)
-                lineTo(c.x - unit * 0.035f, c.y + unit * 0.028f)
-                close()
-            }
-            drawPath(crag, color = Color(0xFF1B1424))
         }
     }
+
+    // Upper-right highland ridge
+    val hill2TopLeft = Offset(size.width * 0.58f, -size.height * 0.24f)
+    val hill2Size = Size(size.width * 0.52f, size.height * 0.62f)
+    drawOval(color = hillFillA, topLeft = hill2TopLeft, size = hill2Size)
+    for (ring in 0..2) {
+        val inset = ring * unit * 0.055f
+        val w = hill2Size.width - inset * 2f
+        val h = hill2Size.height - inset * 2f
+        if (w > 4f && h > 4f) {
+            drawOval(
+                color = contourStroke.copy(alpha = contourStroke.alpha * (1f - ring * 0.22f)),
+                topLeft = Offset(hill2TopLeft.x + inset, hill2TopLeft.y + inset),
+                size = Size(w, h),
+                style = Stroke(width = 1.4f)
+            )
+        }
+    }
+
+    // Subtle central valley depression contour
+    val valleyTopLeft = Offset(size.width * 0.34f, size.height * 0.28f)
+    val valleySize = Size(size.width * 0.30f, size.height * 0.48f)
+    drawOval(color = hillFillB, topLeft = valleyTopLeft, size = valleySize)
+    drawOval(
+        color = contourStroke.copy(alpha = 0.09f),
+        topLeft = valleyTopLeft,
+        size = valleySize,
+        style = Stroke(width = 1.2f)
+    )
+
+    // 3. Precomputed ground scatter details (mossy rocks/wildflowers vs. obsidian shards/ember cracks)
+    decor.scatterProps.forEach { prop ->
+        val p = toPx(prop.pos)
+        val s = unit * 0.022f * prop.scale
+        if (isPlayer) {
+            when (prop.kind) {
+                0 -> {
+                    // Mossy meadow stone with shadow, stone highlight, and moss cap
+                    drawOval(
+                        color = Color(0x400A1F12),
+                        topLeft = Offset(p.x - s * 0.85f + 1.5f, p.y - s * 0.45f + 2f),
+                        size = Size(s * 1.75f, s * 1.15f)
+                    )
+                    drawOval(
+                        color = Color(0xFF64748B),
+                        topLeft = Offset(p.x - s * 0.85f, p.y - s * 0.55f),
+                        size = Size(s * 1.70f, s * 1.12f)
+                    )
+                    drawOval(
+                        color = Color(0xFF94A3B8),
+                        topLeft = Offset(p.x - s * 0.62f, p.y - s * 0.46f),
+                        size = Size(s * 0.95f, s * 0.52f)
+                    )
+                    drawOval(
+                        color = Color(0xFF34D399).copy(alpha = 0.72f),
+                        topLeft = Offset(p.x - s * 0.72f, p.y - s * 0.52f),
+                        size = Size(s * 0.78f, s * 0.46f)
+                    )
+                }
+
+                1 -> {
+                    // Wildflower cluster
+                    drawCircle(color = Color(0xFF1F5135), radius = s * 0.82f, center = p)
+                    val petalColor = when {
+                        prop.seed < 0.34f -> Color(0xFFFDE047)
+                        prop.seed < 0.68f -> Color(0xFFFEF3C7)
+                        else -> Color(0xFF93C5FD)
+                    }
+                    val dotR = (s * 0.25f).coerceAtLeast(1.4f)
+                    drawCircle(color = petalColor, radius = dotR, center = p + Offset(-s * 0.42f, -s * 0.20f))
+                    drawCircle(color = petalColor, radius = dotR * 0.9f, center = p + Offset(s * 0.38f, -s * 0.28f))
+                    drawCircle(color = Color(0xFFFDA4AF), radius = dotR * 0.85f, center = p + Offset(s * 0.06f, s * 0.34f))
+                    drawCircle(color = Color(0xFFFEF08A), radius = dotR * 0.45f, center = p + Offset(-s * 0.42f, -s * 0.20f))
+                }
+
+                else -> {
+                    // Painterly grass tuft blades
+                    val bladeColor = Color(0xFF4F9D69).copy(alpha = 0.72f)
+                    drawLine(bladeColor, p, p + Offset(-s * 0.55f, -s * 0.75f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                    drawLine(bladeColor, p, p + Offset(0f, -s * 0.92f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                    drawLine(bladeColor, p, p + Offset(s * 0.55f, -s * 0.70f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                }
+            }
+        } else {
+            when (prop.kind) {
+                0 -> {
+                    // Jagged obsidian crystal shard cluster
+                    val angle = (prop.seed - 0.5f) * 42f
+                    withTransform({
+                        translate(left = p.x, top = p.y)
+                        rotate(degrees = angle, pivot = Offset.Zero)
+                    }) {
+                        val shard = Path().apply {
+                            moveTo(0f, -s * 1.15f)
+                            lineTo(s * 0.62f, s * 0.15f)
+                            lineTo(s * 0.18f, s * 0.75f)
+                            lineTo(-s * 0.58f, s * 0.30f)
+                            close()
+                        }
+                        val facet = Path().apply {
+                            moveTo(0f, -s * 1.15f)
+                            lineTo(s * 0.62f, s * 0.15f)
+                            lineTo(0f, s * 0.30f)
+                            close()
+                        }
+                        drawPath(shard, color = Color(0xFF160E21))
+                        drawPath(facet, color = Color(0xFF3B2454))
+                        drawPath(
+                            shard,
+                            color = ArcaneViolet.copy(alpha = 0.42f + 0.18f * pulsePhase),
+                            style = Stroke(width = 1.1f)
+                        )
+                    }
+                }
+
+                1 -> {
+                    // Glowing volcanic ember fissure crack
+                    val crackAngle = prop.seed * 180f
+                    val emberGlowAlpha = 0.38f + 0.36f * pulsePhase
+                    withTransform({
+                        translate(left = p.x, top = p.y)
+                        rotate(degrees = crackAngle, pivot = Offset.Zero)
+                    }) {
+                        val crack = Path().apply {
+                            moveTo(-s * 1.25f, -s * 0.15f)
+                            lineTo(-s * 0.35f, s * 0.25f)
+                            lineTo(s * 0.40f, -s * 0.22f)
+                            lineTo(s * 1.25f, s * 0.18f)
+                        }
+                        val branch = Path().apply {
+                            moveTo(-s * 0.35f, s * 0.25f)
+                            lineTo(s * 0.10f, s * 0.85f)
+                        }
+                        drawPath(crack, color = Color(0xAA0C0712), style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(branch, color = Color(0xAA0C0712), style = Stroke(width = 3.2f, cap = StrokeCap.Round))
+                        drawPath(crack, color = BombardEmber.copy(alpha = emberGlowAlpha), style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(branch, color = CrimsonGlow.copy(alpha = emberGlowAlpha * 0.85f), style = Stroke(width = 1.3f, cap = StrokeCap.Round))
+                    }
+                }
+
+                else -> {
+                    // Volcanic slate rubble pebbles
+                    drawOval(
+                        color = Color(0xFF1B1326),
+                        topLeft = Offset(p.x - s * 0.65f, p.y - s * 0.40f),
+                        size = Size(s * 1.30f, s * 0.85f)
+                    )
+                    drawOval(
+                        color = Color(0xFF392B4B),
+                        topLeft = Offset(p.x - s * 0.45f, p.y - s * 0.32f),
+                        size = Size(s * 0.72f, s * 0.42f)
+                    )
+                }
+            }
+        }
+    }
+
+    // 4. Hero scenic landmarks: multi-tiered evergreen pines (Player) vs. faceted dark crags (Rival)
+    decor.landmarks.forEach { landmark ->
+        val c = toPx(landmark.pos)
+        val r = unit * 0.038f * landmark.scale
+        if (isPlayer) {
+            drawEvergreenPine(c, r, landmark.rotationSeed)
+        } else {
+            drawVolcanicCrag(c, r, landmark.variant, pulsePhase)
+        }
+    }
+
+    // 5. Soft tabletop edge vignette framing the battlefield
+    val edgeDepthV = size.height * 0.095f
+    val edgeDepthH = size.width * 0.055f
+    val vigDark = Color(0x52050811)
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(vigDark, Color.Transparent),
+            startY = 0f,
+            endY = edgeDepthV
+        ),
+        topLeft = Offset.Zero,
+        size = Size(size.width, edgeDepthV)
+    )
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, vigDark),
+            startY = size.height - edgeDepthV,
+            endY = size.height
+        ),
+        topLeft = Offset(0f, size.height - edgeDepthV),
+        size = Size(size.width, edgeDepthV)
+    )
+    drawRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(vigDark, Color.Transparent),
+            startX = 0f,
+            endX = edgeDepthH
+        ),
+        topLeft = Offset.Zero,
+        size = Size(edgeDepthH, size.height)
+    )
+    drawRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(Color.Transparent, vigDark),
+            startX = size.width - edgeDepthH,
+            endX = size.width
+        ),
+        topLeft = Offset(size.width - edgeDepthH, 0f),
+        size = Size(edgeDepthH, size.height)
+    )
 }
 
-private fun DrawScope.drawCobblestoneRoad(isPlayer: Boolean) {
+private fun DrawScope.drawEvergreenPine(center: Offset, r: Float, rotSeed: Float) {
+    // Angled ground shadow
+    drawOval(
+        color = Color(0x4E071B10),
+        topLeft = Offset(center.x - r * 0.92f + r * 0.24f, center.y - r * 0.72f + r * 0.34f),
+        size = Size(r * 1.95f, r * 1.58f)
+    )
+    // Short bark trunk anchored beneath foliage
+    drawRoundRect(
+        color = Color(0xFF4A2E1B),
+        topLeft = Offset(center.x - r * 0.16f, center.y + r * 0.28f),
+        size = Size(r * 0.32f, r * 0.56f),
+        cornerRadius = CornerRadius(2f, 2f)
+    )
+    // Tier 1 (bottom): Deep shadow evergreen canopy
+    drawStarPolygon(
+        center = center + Offset(0f, r * 0.10f),
+        outerRadius = r * 1.06f,
+        innerRadius = r * 0.62f,
+        points = 7,
+        rotationRad = rotSeed,
+        color = Color(0xFF133622)
+    )
+    drawStarPolygon(
+        center = center + Offset(0f, r * 0.10f),
+        outerRadius = r * 1.06f,
+        innerRadius = r * 0.62f,
+        points = 7,
+        rotationRad = rotSeed,
+        color = Color(0xAA07160D),
+        strokeWidth = 1.4f
+    )
+    // Tier 2 (mid): Rich forest pine boughs
+    drawStarPolygon(
+        center = center - Offset(r * 0.04f, r * 0.12f),
+        outerRadius = r * 0.80f,
+        innerRadius = r * 0.44f,
+        points = 7,
+        rotationRad = rotSeed + 0.45f,
+        color = Color(0xFF1F5836)
+    )
+    // Tier 3 (crown): Sunlit spruce apex
+    drawStarPolygon(
+        center = center - Offset(r * 0.08f, r * 0.30f),
+        outerRadius = r * 0.50f,
+        innerRadius = r * 0.26f,
+        points = 6,
+        rotationRad = rotSeed + 0.9f,
+        color = Color(0xFF348450)
+    )
+    drawCircle(
+        color = Color(0xFF6EE7B7).copy(alpha = 0.48f),
+        radius = r * 0.16f,
+        center = center - Offset(r * 0.10f, r * 0.34f)
+    )
+}
+
+private fun DrawScope.drawVolcanicCrag(center: Offset, r: Float, variant: Int, pulsePhase: Float) {
+    // Ground shadow
+    drawOval(
+        color = Color(0x5C07040C),
+        topLeft = Offset(center.x - r * 0.98f + r * 0.20f, center.y - r * 0.42f + r * 0.35f),
+        size = Size(r * 2.05f, r * 1.12f)
+    )
+
+    // Main faceted volcanic crag spire
+    val peakX = center.x + if (variant % 2 == 0) -r * 0.10f else r * 0.12f
+    val peakY = center.y - r * 1.08f
+    val baseLeft = Offset(center.x - r * 0.92f, center.y + r * 0.66f)
+    val baseMid = Offset(center.x + r * 0.06f, center.y + r * 0.78f)
+    val baseRight = Offset(center.x + r * 0.92f, center.y + r * 0.56f)
+
+    val shadowFace = Path().apply {
+        moveTo(peakX, peakY)
+        lineTo(baseMid.x, baseMid.y)
+        lineTo(baseLeft.x, baseLeft.y)
+        lineTo(center.x - r * 0.62f, center.y - r * 0.18f)
+        close()
+    }
+    val litFace = Path().apply {
+        moveTo(peakX, peakY)
+        lineTo(center.x + r * 0.58f, center.y - r * 0.12f)
+        lineTo(baseRight.x, baseRight.y)
+        lineTo(baseMid.x, baseMid.y)
+        close()
+    }
+    drawPath(shadowFace, color = Color(0xFF171022))
+    drawPath(litFace, color = Color(0xFF332347))
+    drawPath(shadowFace, color = ModelInk, style = Stroke(width = 1.5f, join = StrokeJoin.Round))
+    drawPath(litFace, color = ModelInk, style = Stroke(width = 1.5f, join = StrokeJoin.Round))
+
+    // Glowing crimson lava vein along ridge seam
+    drawLine(
+        color = CrimsonBanner.copy(alpha = 0.58f + 0.34f * pulsePhase),
+        start = Offset(peakX, peakY + r * 0.26f),
+        end = Offset(baseMid.x - r * 0.08f, baseMid.y - r * 0.14f),
+        strokeWidth = 1.6f,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = CrimsonGlow.copy(alpha = 0.42f + 0.32f * pulsePhase),
+        start = Offset(peakX + r * 0.04f, peakY + r * 0.38f),
+        end = Offset(center.x + r * 0.42f, center.y + r * 0.22f),
+        strokeWidth = 1.1f,
+        cap = StrokeCap.Round
+    )
+
+    // Secondary companion obsidian shard
+    val sideOffset = if (variant % 2 == 0) r * 0.64f else -r * 0.64f
+    val subPeak = Offset(center.x + sideOffset, center.y - r * 0.44f)
+    val subCrag = Path().apply {
+        moveTo(subPeak.x, subPeak.y)
+        lineTo(subPeak.x + r * 0.42f, center.y + r * 0.64f)
+        lineTo(subPeak.x - r * 0.38f, center.y + r * 0.68f)
+        close()
+    }
+    drawPath(subCrag, color = Color(0xFF231733))
+    drawPath(subCrag, color = ModelInk, style = Stroke(width = 1.3f, join = StrokeJoin.Round))
+}
+
+private fun DrawScope.drawCobblestoneRoad(isPlayer: Boolean, decor: ArenaStaticDecor) {
     val roadPath = Path().apply {
         ArenaMapLayout.pathPoints.forEachIndexed { index, pt ->
             val p = toPx(pt)
@@ -334,19 +931,46 @@ private fun DrawScope.drawCobblestoneRoad(isPlayer: Boolean) {
         }
     }
     val unit = min(size.width, size.height)
-    val roadWidth = unit * 0.145f
+    val roadWidth = unit * 0.148f
 
-    // Outer recessed earthen curb
+    // 1. Soft recessed drop shadow under road verge
+    withTransform({
+        translate(left = 0f, top = unit * 0.012f)
+    }) {
+        drawPath(
+            path = roadPath,
+            color = Color(0x4A060912),
+            style = Stroke(
+                width = roadWidth + unit * 0.052f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+
+    // 2. Outer earthen curb verge
     drawPath(
         path = roadPath,
-        color = if (isPlayer) PlayerRoadEdge else RivalRoadEdge,
+        color = if (isPlayer) Color(0xFF473A25) else Color(0xFF281F31),
         style = Stroke(
-            width = roadWidth + unit * 0.032f,
+            width = roadWidth + unit * 0.042f,
             cap = StrokeCap.Round,
             join = StrokeJoin.Round
         )
     )
-    // Main cobblestone surface
+
+    // 3. Beveled outer stone curbing
+    drawPath(
+        path = roadPath,
+        color = if (isPlayer) PlayerRoadEdge else RivalRoadEdge,
+        style = Stroke(
+            width = roadWidth + unit * 0.020f,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+    )
+
+    // 4. Main stone mortar bed & raised pavement crown
     drawPath(
         path = roadPath,
         color = if (isPlayer) PlayerRoadFill else RivalRoadFill,
@@ -356,23 +980,107 @@ private fun DrawScope.drawCobblestoneRoad(isPlayer: Boolean) {
             join = StrokeJoin.Round
         )
     )
-    // Center dashed stone runner showing travel route
     drawPath(
         path = roadPath,
-        color = Color(0x38FFFFFF),
+        color = if (isPlayer) Color(0x28FFF7E0) else Color(0x1EE9D5FF),
         style = Stroke(
-            width = unit * 0.022f,
+            width = roadWidth * 0.78f,
             cap = StrokeCap.Round,
-            join = StrokeJoin.Round,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(unit * 0.045f, unit * 0.055f))
+            join = StrokeJoin.Round
         )
     )
+
+    // 5. Precomputed procedural cobblestone paving stones oriented smoothly along the S-curve
+    val cobbleLight = if (isPlayer) Color(0xFFDFCEAA) else Color(0xFFA696AE)
+    val cobbleMid = if (isPlayer) Color(0xFFCBB68E) else Color(0xFF8C7C95)
+    val cobbleDark = if (isPlayer) Color(0xFFA8936C) else Color(0xFF6B5C74)
+    val mortarColor = if (isPlayer) Color(0x7058472D) else Color(0x782D2237)
+    val highlightColor = if (isPlayer) Color(0x45FFFBEB) else Color(0x30F3E8FF)
+
+    decor.cobbleStations.forEach { station ->
+        val p = toPx(station.pos)
+        val angleRad = atan2(station.dir.y * size.height, station.dir.x * size.width)
+        val angleDeg = Math.toDegrees(angleRad.toDouble()).toFloat()
+
+        withTransform({
+            translate(left = p.x, top = p.y)
+            rotate(degrees = angleDeg, pivot = Offset.Zero)
+        }) {
+            station.pieces.forEach { piece ->
+                val cx = piece.alongOffset * roadWidth
+                val cy = piece.crossOffset * roadWidth
+                val stoneLen = piece.lengthScale * roadWidth
+                val stoneWid = piece.widthScale * roadWidth
+                val corner = CornerRadius(min(stoneLen, stoneWid) * 0.34f, min(stoneLen, stoneWid) * 0.34f)
+                val topLeft = Offset(cx - stoneLen * 0.5f, cy - stoneWid * 0.5f)
+                val stoneColor = if (piece.shadeDelta >= 0f) {
+                    lerp(cobbleMid, cobbleLight, piece.shadeDelta.coerceIn(0f, 1f))
+                } else {
+                    lerp(cobbleMid, cobbleDark, (-piece.shadeDelta).coerceIn(0f, 1f))
+                }
+
+                // Mortar shadow under stone
+                drawRoundRect(
+                    color = mortarColor,
+                    topLeft = Offset(topLeft.x + 1.1f, topLeft.y + 1.3f),
+                    size = Size(stoneLen, stoneWid),
+                    cornerRadius = corner
+                )
+                // Main stone body
+                drawRoundRect(
+                    color = stoneColor,
+                    topLeft = topLeft,
+                    size = Size(stoneLen, stoneWid),
+                    cornerRadius = corner
+                )
+                // Subtle top-left bevel sheen
+                drawRoundRect(
+                    color = highlightColor,
+                    topLeft = Offset(topLeft.x + stoneLen * 0.10f, topLeft.y + stoneWid * 0.10f),
+                    size = Size(stoneLen * 0.56f, stoneWid * 0.36f),
+                    cornerRadius = corner
+                )
+            }
+        }
+    }
+
+    // 6. Subtle inlaid directional travel chevrons guiding eye along path
+    val chevronShadow = Color(0x45120E14)
+    val chevronColor = if (isPlayer) Color(0x5AFFFBEB) else Color(0x4CECE2F5)
+    val chevLen = roadWidth * 0.24f
+    val chevHalfW = roadWidth * 0.20f
+    decor.roadChevrons.forEach { sample ->
+        val p = toPx(sample.pos)
+        val angleRad = atan2(sample.dir.y * size.height, sample.dir.x * size.width)
+        val angleDeg = Math.toDegrees(angleRad.toDouble()).toFloat()
+        withTransform({
+            translate(left = p.x, top = p.y)
+            rotate(degrees = angleDeg, pivot = Offset.Zero)
+        }) {
+            val chevron = Path().apply {
+                moveTo(-chevLen * 0.55f, -chevHalfW)
+                lineTo(chevLen * 0.60f, 0f)
+                lineTo(-chevLen * 0.55f, chevHalfW)
+            }
+            drawPath(
+                path = chevron,
+                color = chevronShadow,
+                style = Stroke(width = 4.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = chevron,
+                color = chevronColor,
+                style = Stroke(width = 2.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
 }
 
 private fun DrawScope.drawSpawnGate(
     kingdom: KingdomState,
     isPlayer: Boolean,
     pulsePhase: Float,
+    spinPhase: Float,
     textPaint: Paint
 ) {
     val center = toPx(ArenaMapLayout.spawnGate)
@@ -381,28 +1089,187 @@ private fun DrawScope.drawSpawnGate(
     val portalColor = if (isPlayer) CrimsonBanner else RoyalAzure
     val glowColor = if (isPlayer) CrimsonGlow else RoyalAzureGlow
 
+    val stoneBody = if (isPlayer) Color(0xFF475569) else Color(0xFF433857)
+    val stoneLight = if (isPlayer) Color(0xFF7B8BA3) else Color(0xFF6B5C87)
+    val stoneDark = if (isPlayer) Color(0xFF1E293B) else Color(0xFF211A2E)
+
+    // 1. Dark threshold flagstones extending onto the road entry
+    val slabW = unit * 0.13f
+    val slabH = unit * 0.175f
+    drawRoundRect(
+        color = Color(0x55060912),
+        topLeft = Offset(center.x - unit * 0.045f + 2f, center.y - slabH * 0.5f + 3f),
+        size = Size(slabW, slabH),
+        cornerRadius = CornerRadius(6f, 6f)
+    )
+    drawRoundRect(
+        color = stoneDark,
+        topLeft = Offset(center.x - unit * 0.045f, center.y - slabH * 0.5f),
+        size = Size(slabW, slabH),
+        cornerRadius = CornerRadius(6f, 6f)
+    )
+    // Threshold flagstone mortar lines
+    for (row in -1..1) {
+        val ly = center.y + row * slabH * 0.28f
+        drawLine(
+            color = Color(0x44CBD5E1),
+            start = Offset(center.x - unit * 0.03f, ly),
+            end = Offset(center.x + unit * 0.075f, ly),
+            strokeWidth = 1.2f
+        )
+    }
+
+    // 2. Swirling multi-ring runic energy vortex
+    val vortexCenter = Offset(center.x + unit * 0.012f, center.y)
+    val vortexR = unit * 0.068f
     drawCircle(
-        color = portalColor.copy(alpha = 0.25f + 0.2f * pulsePhase),
-        radius = unit * (0.095f + 0.015f * pulsePhase),
-        center = center
+        brush = Brush.radialGradient(
+            colors = listOf(
+                glowColor.copy(alpha = 0.42f + 0.18f * pulsePhase),
+                portalColor.copy(alpha = 0.22f + 0.12f * pulsePhase),
+                Color.Transparent
+            ),
+            center = vortexCenter,
+            radius = vortexR * 1.65f
+        ),
+        radius = vortexR * 1.65f,
+        center = vortexCenter
     )
     drawCircle(
-        color = Color(0xFF1A1D29),
-        radius = unit * 0.068f,
-        center = center
+        color = Color(0xFF0A0D18),
+        radius = vortexR,
+        center = vortexCenter
     )
     drawCircle(
-        color = portalColor,
-        radius = unit * 0.048f,
-        center = center
-    )
-    drawCircle(
-        color = glowColor,
-        radius = unit * 0.024f,
-        center = center
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.85f),
+                glowColor.copy(alpha = 0.92f),
+                portalColor.copy(alpha = 0.72f),
+                Color(0xFF0E1322)
+            ),
+            center = vortexCenter,
+            radius = vortexR * 0.96f
+        ),
+        radius = vortexR * 0.94f,
+        center = vortexCenter
     )
 
-    // Compact pulsing "+N" spawn queue pip whenever troops are queued at the gate
+    // Animated rotating spiral arcs inside the vortex
+    val spinDeg = spinPhase * 360f
+    val outerArcR = vortexR * 0.78f
+    for (k in 0 until 3) {
+        drawArc(
+            color = glowColor.copy(alpha = 0.88f),
+            startAngle = spinDeg + k * 120f,
+            sweepAngle = 68f,
+            useCenter = false,
+            topLeft = Offset(vortexCenter.x - outerArcR, vortexCenter.y - outerArcR),
+            size = Size(outerArcR * 2f, outerArcR * 2f),
+            style = Stroke(width = 2.4f, cap = StrokeCap.Round)
+        )
+    }
+    val innerArcR = vortexR * 0.46f
+    for (k in 0 until 2) {
+        drawArc(
+            color = Color.White.copy(alpha = 0.85f),
+            startAngle = -spinDeg * 1.5f + k * 180f,
+            sweepAngle = 82f,
+            useCenter = false,
+            topLeft = Offset(vortexCenter.x - innerArcR, vortexCenter.y - innerArcR),
+            size = Size(innerArcR * 2f, innerArcR * 2f),
+            style = Stroke(width = 1.9f, cap = StrokeCap.Round)
+        )
+    }
+    drawCircle(
+        color = Color.White.copy(alpha = 0.85f + 0.15f * pulsePhase),
+        radius = vortexR * (0.22f + 0.06f * pulsePhase),
+        center = vortexCenter
+    )
+
+    // 3. Stone Portal Archway span connecting twin obelisk pillars
+    val archR = unit * 0.084f
+    drawArc(
+        color = ModelInk,
+        startAngle = 112f,
+        sweepAngle = 136f,
+        useCenter = false,
+        topLeft = Offset(vortexCenter.x - archR, vortexCenter.y - archR),
+        size = Size(archR * 2f, archR * 2f),
+        style = Stroke(width = unit * 0.032f, cap = StrokeCap.Butt)
+    )
+    drawArc(
+        color = stoneBody,
+        startAngle = 115f,
+        sweepAngle = 130f,
+        useCenter = false,
+        topLeft = Offset(vortexCenter.x - archR, vortexCenter.y - archR),
+        size = Size(archR * 2f, archR * 2f),
+        style = Stroke(width = unit * 0.022f, cap = StrokeCap.Butt)
+    )
+    // Keystone crown gem on the western arch apex
+    val keystonePos = Offset(vortexCenter.x - archR, vortexCenter.y)
+    drawRegularPolygon(keystonePos, unit * 0.022f, 4, 0f, stoneLight)
+    drawRegularPolygon(keystonePos, unit * 0.022f, 4, 0f, ModelInk, strokeWidth = 1.4f)
+    drawCircle(color = glowColor, radius = unit * 0.010f, center = keystonePos)
+
+    // 4. Twin carved stone obelisk pillars flanking the road entry (top & bottom)
+    val pillarW = unit * 0.048f
+    val pillarH = unit * 0.056f
+    val pillarSpanY = unit * 0.082f
+    val pillarX = center.x + unit * 0.016f
+    for (sideSign in listOf(-1f, 1f)) {
+        val py = center.y + sideSign * pillarSpanY
+        val pTopLeft = Offset(pillarX - pillarW * 0.5f, py - pillarH * 0.5f)
+        // Drop shadow
+        drawRoundRect(
+            color = Color(0x5A060912),
+            topLeft = Offset(pTopLeft.x + 2f, pTopLeft.y + 3f),
+            size = Size(pillarW, pillarH),
+            cornerRadius = CornerRadius(4f, 4f)
+        )
+        // Carved stone obelisk base
+        drawRoundRect(
+            color = stoneBody,
+            topLeft = pTopLeft,
+            size = Size(pillarW, pillarH),
+            cornerRadius = CornerRadius(4f, 4f)
+        )
+        // Lit top-left bevel face
+        drawRoundRect(
+            color = stoneLight,
+            topLeft = Offset(pTopLeft.x + 2f, pTopLeft.y + 2f),
+            size = Size(pillarW * 0.52f, pillarH * 0.65f),
+            cornerRadius = CornerRadius(3f, 3f)
+        )
+        // Dark crisp ink outline
+        drawRoundRect(
+            color = ModelInk,
+            topLeft = pTopLeft,
+            size = Size(pillarW, pillarH),
+            cornerRadius = CornerRadius(4f, 4f),
+            style = Stroke(width = 1.8f)
+        )
+        // Carved glowing faction rune etched into the obelisk face
+        val runeAlpha = 0.65f + 0.35f * pulsePhase
+        val runeH = pillarH * 0.30f
+        val runeW = pillarW * 0.22f
+        val runePath = Path().apply {
+            moveTo(pillarX, py - runeH)
+            lineTo(pillarX + runeW, py)
+            lineTo(pillarX, py + runeH)
+            lineTo(pillarX - runeW, py)
+            close()
+        }
+        drawPath(runePath, color = portalColor.copy(alpha = runeAlpha))
+        drawCircle(
+            color = glowColor.copy(alpha = runeAlpha),
+            radius = unit * 0.008f,
+            center = Offset(pillarX, py)
+        )
+    }
+
+    // 5. Compact pulsing "+N" spawn queue pip whenever troops are queued at the gate
     val queuedCount = kingdom.pendingSpawns.size
     if (queuedCount > 0) {
         val hasSummonedQueued = kingdom.queuedSummonedCount > 0
@@ -420,8 +1287,8 @@ private fun DrawScope.drawSpawnGate(
         val pillH = textHeight + padV * 2f
 
         val edgeMargin = max(4.dp.toPx(), unit * 0.018f)
-        val rawCenterX = center.x + unit * 0.015f
-        val rawCenterY = center.y + unit * 0.118f
+        val rawCenterX = center.x + unit * 0.018f
+        val rawCenterY = center.y + unit * 0.145f
         val halfW = pillW * 0.5f
         val halfH = pillH * 0.5f
         val cx = if (size.width > (halfW + edgeMargin) * 2f) {
@@ -466,92 +1333,464 @@ private fun DrawScope.drawSpawnGate(
     }
 }
 
-private fun DrawScope.drawCastleFortress(kingdom: KingdomState, isPlayer: Boolean, pulsePhase: Float) {
-    val center = toPx(ArenaMapLayout.castleGate)
+private fun DrawScope.drawCastleFortress(
+    kingdom: KingdomState,
+    isPlayer: Boolean,
+    pulsePhase: Float,
+    spinPhase: Float
+) {
+    val rawCenter = toPx(ArenaMapLayout.castleGate)
     val unit = min(size.width, size.height)
-    val bannerColor = if (isPlayer) RoyalAzure else CrimsonBanner
-    val castleW = unit * 0.165f
-    val castleH = unit * 0.155f
+    // Keep the full multi-tower silhouette comfortably inside edges and clear of Plot 7
+    val castleW = unit * 0.168f
+    val castleH = unit * 0.150f
+    val maxRight = size.width - unit * 0.022f
+    val center = Offset(
+        x = min(rawCenter.x, maxRight - castleW * 0.60f),
+        y = rawCenter.y
+    )
 
+    val bannerColor = if (isPlayer) RoyalAzure else CrimsonBanner
+    val bannerGlow = if (isPlayer) RoyalAzureGlow else CrimsonGlow
+    val turretRoofDark = if (isPlayer) Color(0xFF1D4ED8) else Color(0xFF991B1B)
+    val turretRoofMid = if (isPlayer) RoyalAzure else CrimsonBanner
+    val turretRoofLight = if (isPlayer) Color(0xFF93C5FD) else Color(0xFFFDA4AF)
+
+    val stoneLight = if (isPlayer) Color(0xFFE5E1D6) else Color(0xFF6B627D)
+    val stoneMid = if (isPlayer) Color(0xFFC8C3B5) else Color(0xFF4F4760)
+    val stoneDark = if (isPlayer) Color(0xFF8E897C) else Color(0xFF332C40)
+
+    val hpRatio = if (kingdom.maxCastleHp > 0) {
+        (kingdom.castleHp.toFloat() / kingdom.maxCastleHp.toFloat()).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+
+    // Hit / income feedback bursts
     if (kingdom.castleHitFlash > 0.02f) {
         drawCircle(
             color = CrimsonBanner.copy(alpha = kingdom.castleHitFlash * 0.55f),
-            radius = unit * 0.17f,
+            radius = unit * 0.175f,
             center = center
         )
     }
-
     if (kingdom.incomeFlash > 0.02f) {
         drawCircle(
-            color = SovereignGold.copy(alpha = kingdom.incomeFlash * 0.42f),
-            radius = unit * (0.14f + (1f - kingdom.incomeFlash) * 0.06f),
+            color = SovereignGold.copy(alpha = kingdom.incomeFlash * 0.44f),
+            radius = unit * (0.145f + (1f - kingdom.incomeFlash) * 0.065f),
             center = center,
-            style = Stroke(width = 3f)
+            style = Stroke(width = 3.2f)
         )
     }
 
-    // Drop shadow
-    drawRoundRect(
-        color = Color(0x55000000),
-        topLeft = Offset(center.x - castleW * 0.5f + 3f, center.y - castleH * 0.45f + 5f),
-        size = Size(castleW, castleH),
-        cornerRadius = CornerRadius(6f, 6f)
+    // 1. Foundation drop shadow beneath entire citadel
+    drawOval(
+        color = Color(0x5C050811),
+        topLeft = Offset(center.x - castleW * 0.64f + 2f, center.y + castleH * 0.22f),
+        size = Size(castleW * 1.32f, castleH * 0.52f)
     )
 
-    // Main stone keep body
-    val stoneColor = if (isPlayer) Color(0xFFD5D2C8) else Color(0xFF5D566B)
-    val stoneDark = if (isPlayer) Color(0xFF9E9A8E) else Color(0xFF3E384A)
+    // 2. Elevated central keep donjon rising behind curtain wall
+    val keepW = castleW * 0.44f
+    val keepH = castleH * 0.52f
+    val keepTopY = center.y - castleH * 0.62f
     drawRoundRect(
-        color = stoneColor,
-        topLeft = Offset(center.x - castleW * 0.48f, center.y - castleH * 0.44f),
-        size = Size(castleW * 0.96f, castleH * 0.92f),
-        cornerRadius = CornerRadius(6f, 6f)
+        brush = Brush.horizontalGradient(
+            colors = listOf(stoneLight, stoneMid, stoneDark),
+            startX = center.x - keepW * 0.5f,
+            endX = center.x + keepW * 0.5f
+        ),
+        topLeft = Offset(center.x - keepW * 0.5f, keepTopY),
+        size = Size(keepW, keepH),
+        cornerRadius = CornerRadius(3f, 3f)
     )
     drawRoundRect(
-        color = stoneDark,
-        topLeft = Offset(center.x - castleW * 0.48f, center.y - castleH * 0.44f),
-        size = Size(castleW * 0.96f, castleH * 0.92f),
-        cornerRadius = CornerRadius(6f, 6f),
-        style = Stroke(width = 2.5f)
+        color = ModelInk,
+        topLeft = Offset(center.x - keepW * 0.5f, keepTopY),
+        size = Size(keepW, keepH),
+        cornerRadius = CornerRadius(3f, 3f),
+        style = Stroke(width = 1.8f)
     )
-
-    // Crenellations along top parapet
-    val merlonW = castleW * 0.18f
-    val merlonH = castleH * 0.18f
-    for (i in 0..3) {
-        val mx = center.x - castleW * 0.45f + i * (castleW * 0.24f)
-        drawRect(
-            color = stoneColor,
-            topLeft = Offset(mx, center.y - castleH * 0.56f),
-            size = Size(merlonW, merlonH)
-        )
-    }
-
-    // Arched oak portcullis gate
-    drawRoundRect(
-        color = Color(0xFF472C1B),
-        topLeft = Offset(center.x - castleW * 0.2f, center.y - castleH * 0.02f),
-        size = Size(castleW * 0.4f, castleH * 0.48f),
-        cornerRadius = CornerRadius(12f, 12f)
-    )
-
-    // Pennant flag fluttering above keep
-    val poleX = center.x
-    val poleTopY = center.y - castleH * 0.85f
-    drawLine(
-        color = SovereignGold,
-        start = Offset(poleX, center.y - castleH * 0.44f),
-        end = Offset(poleX, poleTopY),
-        strokeWidth = 3f
-    )
-    val flagTipOffset = sin(pulsePhase * 6.28f) * unit * 0.012f
-    val flagPath = Path().apply {
-        moveTo(poleX, poleTopY)
-        lineTo(poleX + unit * 0.09f, poleTopY + unit * 0.022f + flagTipOffset)
-        lineTo(poleX, poleTopY + unit * 0.052f)
+    // Central keep pointed spire roof
+    val keepPeakY = keepTopY - castleH * 0.22f
+    val keepRoof = Path().apply {
+        moveTo(center.x, keepPeakY)
+        lineTo(center.x + keepW * 0.62f, keepTopY + 2f)
+        lineTo(center.x - keepW * 0.62f, keepTopY + 2f)
         close()
     }
-    drawPath(flagPath, color = bannerColor)
+    drawPath(keepRoof, color = turretRoofMid)
+    val keepRoofShade = Path().apply {
+        moveTo(center.x, keepPeakY)
+        lineTo(center.x + keepW * 0.62f, keepTopY + 2f)
+        lineTo(center.x, keepTopY + 2f)
+        close()
+    }
+    drawPath(keepRoofShade, color = turretRoofDark)
+    drawPath(keepRoof, color = ModelInk, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
+
+    // 3. Main wide stone curtain wall with mortar courses
+    val wallLeft = center.x - castleW * 0.46f
+    val wallTop = center.y - castleH * 0.36f
+    val wallW = castleW * 0.92f
+    val wallH = castleH * 0.84f
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(stoneLight, stoneMid, stoneDark),
+            startY = wallTop,
+            endY = wallTop + wallH
+        ),
+        topLeft = Offset(wallLeft, wallTop),
+        size = Size(wallW, wallH),
+        cornerRadius = CornerRadius(4f, 4f)
+    )
+
+    // Subtle stone brick & mortar courses
+    val mortarLineColor = stoneDark.copy(alpha = 0.52f)
+    for (row in 1..3) {
+        val ry = wallTop + wallH * (row / 4f)
+        drawLine(
+            color = mortarLineColor,
+            start = Offset(wallLeft + 2f, ry),
+            end = Offset(wallLeft + wallW - 2f, ry),
+            strokeWidth = 1.1f
+        )
+        val stagger = if (row % 2 == 0) 0.14f else 0.04f
+        for (col in 0..3) {
+            val vx = wallLeft + wallW * (stagger + col * 0.24f)
+            if (vx > wallLeft + 3f && vx < wallLeft + wallW - 3f) {
+                drawLine(
+                    color = mortarLineColor,
+                    start = Offset(vx, ry - wallH * 0.25f),
+                    end = Offset(vx, ry),
+                    strokeWidth = 1.0f
+                )
+            }
+        }
+    }
+
+    drawRoundRect(
+        color = ModelInk,
+        topLeft = Offset(wallLeft, wallTop),
+        size = Size(wallW, wallH),
+        cornerRadius = CornerRadius(4f, 4f),
+        style = Stroke(width = 2.0f)
+    )
+
+    // 4. Beveled stone battlements / crenellations along curtain parapet
+    val merlonCount = 4
+    val merlonW = wallW * 0.165f
+    val merlonH = castleH * 0.16f
+    for (i in 0 until merlonCount) {
+        val mx = wallLeft + wallW * 0.08f + i * (wallW * 0.225f)
+        val my = wallTop - merlonH * 0.78f
+        drawRect(
+            color = stoneMid,
+            topLeft = Offset(mx, my),
+            size = Size(merlonW, merlonH)
+        )
+        // Lit top bevel cap
+        drawRect(
+            color = stoneLight,
+            topLeft = Offset(mx + 1f, my + 1f),
+            size = Size(merlonW - 2f, merlonH * 0.35f)
+        )
+        drawRect(
+            color = ModelInk,
+            topLeft = Offset(mx, my),
+            size = Size(merlonW, merlonH),
+            style = Stroke(width = 1.4f)
+        )
+    }
+
+    // 5. Twin flanking round corner watchtowers with pointed tiled turrets
+    val towerW = castleW * 0.32f
+    val towerH = castleH * 0.96f
+    val towerTopY = center.y - castleH * 0.48f
+    for (sideSign in listOf(-1f, 1f)) {
+        val tx = center.x + sideSign * castleW * 0.45f
+        val tLeft = tx - towerW * 0.5f
+
+        // Cylindrical stone watchtower shaft with 3D lighting gradient
+        drawRoundRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(stoneLight, stoneMid, stoneDark),
+                startX = tLeft,
+                endX = tLeft + towerW
+            ),
+            topLeft = Offset(tLeft, towerTopY),
+            size = Size(towerW, towerH),
+            cornerRadius = CornerRadius(towerW * 0.32f, towerW * 0.20f)
+        )
+        // Horizontal stone trim bands
+        drawLine(
+            color = stoneDark,
+            start = Offset(tLeft + 1.5f, towerTopY + towerH * 0.34f),
+            end = Offset(tLeft + towerW - 1.5f, towerTopY + towerH * 0.34f),
+            strokeWidth = 1.6f
+        )
+        drawLine(
+            color = stoneDark,
+            start = Offset(tLeft + 1.5f, towerTopY + towerH * 0.68f),
+            end = Offset(tLeft + towerW - 1.5f, towerTopY + towerH * 0.68f),
+            strokeWidth = 1.6f
+        )
+        // Narrow dark arrow-slit embrasure
+        drawRoundRect(
+            color = Color(0xFF0E131F),
+            topLeft = Offset(tx - towerW * 0.11f, towerTopY + towerH * 0.42f),
+            size = Size(towerW * 0.22f, towerH * 0.20f),
+            cornerRadius = CornerRadius(2f, 2f)
+        )
+        drawRoundRect(
+            color = ModelInk,
+            topLeft = Offset(tLeft, towerTopY),
+            size = Size(towerW, towerH),
+            cornerRadius = CornerRadius(towerW * 0.32f, towerW * 0.20f),
+            style = Stroke(width = 1.8f)
+        )
+
+        // Pointed conical tiled turret roof
+        val roofBaseY = towerTopY + castleH * 0.05f
+        val roofPeakY = towerTopY - castleH * 0.34f
+        val roofHalfW = towerW * 0.68f
+        val turretRoof = Path().apply {
+            moveTo(tx, roofPeakY)
+            lineTo(tx + roofHalfW, roofBaseY)
+            lineTo(tx - roofHalfW, roofBaseY)
+            close()
+        }
+        val turretDarkHalf = Path().apply {
+            moveTo(tx, roofPeakY)
+            lineTo(tx + roofHalfW, roofBaseY)
+            lineTo(tx, roofBaseY)
+            close()
+        }
+        drawPath(turretRoof, color = turretRoofMid)
+        drawPath(turretDarkHalf, color = turretRoofDark)
+        // Sunlit roof edge highlight & horizontal tile shingle bands
+        drawLine(
+            color = turretRoofLight.copy(alpha = 0.72f),
+            start = Offset(tx - roofHalfW * 0.12f, roofPeakY + castleH * 0.05f),
+            end = Offset(tx - roofHalfW * 0.76f, roofBaseY - 1.5f),
+            strokeWidth = 1.5f,
+            cap = StrokeCap.Round
+        )
+        for (band in 1..2) {
+            val frac = band / 3f
+            val by = roofPeakY + (roofBaseY - roofPeakY) * frac
+            val bw = roofHalfW * frac
+            drawLine(
+                color = ModelInk.copy(alpha = 0.35f),
+                start = Offset(tx - bw * 0.88f, by),
+                end = Offset(tx + bw * 0.88f, by),
+                strokeWidth = 1.1f
+            )
+        }
+        drawPath(turretRoof, color = ModelInk, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
+        // Golden finial orb
+        drawCircle(color = SovereignGoldBright, radius = unit * 0.009f, center = Offset(tx, roofPeakY - 1f))
+    }
+
+    // 6. Recessed dark stone archway with oak door & iron portcullis lattice bars
+    val gateW = castleW * 0.38f
+    val gateH = castleH * 0.50f
+    val gateLeft = center.x - gateW * 0.5f
+    val gateTop = wallTop + wallH - gateH
+    val archCorner = CornerRadius(gateW * 0.48f, gateW * 0.48f)
+
+    // Carved stone voussoir surround
+    drawRoundRect(
+        color = stoneDark,
+        topLeft = Offset(gateLeft - 3.2f, gateTop - 3.2f),
+        size = Size(gateW + 6.4f, gateH + 3.2f),
+        cornerRadius = CornerRadius(gateW * 0.52f, gateW * 0.52f)
+    )
+    // Oak timber door fill
+    drawRoundRect(
+        color = Color(0xFF422514),
+        topLeft = Offset(gateLeft, gateTop),
+        size = Size(gateW, gateH),
+        cornerRadius = archCorner
+    )
+    // Recessed inner upper shadow
+    drawRoundRect(
+        color = Color(0x66090B12),
+        topLeft = Offset(gateLeft + 1.5f, gateTop + 1.5f),
+        size = Size(gateW - 3f, gateH * 0.35f),
+        cornerRadius = archCorner
+    )
+    // Iron portcullis vertical & horizontal lattice bars
+    val ironColor = Color(0xFF94A3B8)
+    for (k in 1..3) {
+        val bx = gateLeft + gateW * (k / 4f)
+        drawLine(
+            color = ironColor,
+            start = Offset(bx, gateTop + gateH * 0.14f),
+            end = Offset(bx, gateTop + gateH - 1f),
+            strokeWidth = 1.4f
+        )
+    }
+    for (k in 1..2) {
+        val by = gateTop + gateH * (0.28f + k * 0.25f)
+        drawLine(
+            color = ironColor,
+            start = Offset(gateLeft + 2f, by),
+            end = Offset(gateLeft + gateW - 2f, by),
+            strokeWidth = 1.4f
+        )
+    }
+    drawRoundRect(
+        color = ModelInk,
+        topLeft = Offset(gateLeft, gateTop),
+        size = Size(gateW, gateH),
+        cornerRadius = archCorner,
+        style = Stroke(width = 1.8f)
+    )
+
+    // 7. Flickering warm golden torchlight sconces flanking the gate
+    val torchFlicker = 0.72f + 0.28f * sin(pulsePhase * PI.toFloat() * 2f)
+    val torchY = gateTop + gateH * 0.36f
+    for (sideSign in listOf(-1f, 1f)) {
+        val torchX = center.x + sideSign * (gateW * 0.68f)
+        val torchPos = Offset(torchX, torchY)
+        // Warm halo light spill on masonry
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    SovereignGoldBright.copy(alpha = 0.55f * torchFlicker),
+                    BombardEmber.copy(alpha = 0.22f * torchFlicker),
+                    Color.Transparent
+                ),
+                center = torchPos,
+                radius = unit * (0.032f + 0.008f * torchFlicker)
+            ),
+            radius = unit * (0.032f + 0.008f * torchFlicker),
+            center = torchPos
+        )
+        // Iron sconce bracket
+        drawLine(
+            color = Color(0xFF1E293B),
+            start = Offset(torchX, torchY + unit * 0.015f),
+            end = torchPos,
+            strokeWidth = 2.0f,
+            cap = StrokeCap.Round
+        )
+        // Flickering flame droplet
+        drawCircle(color = BombardEmber, radius = unit * 0.0095f * torchFlicker, center = torchPos)
+        drawCircle(color = Color(0xFFFEF08A), radius = unit * 0.0052f * torchFlicker, center = torchPos)
+    }
+
+    // 8. Visible damage masonry cracks, rising smoke wisps (< 60% HP) & fiery embers (< 30% HP)
+    if (hpRatio < 0.60f) {
+        val crackColor = Color(0xDD110E14)
+        val crack1 = Path().apply {
+            moveTo(wallLeft + wallW * 0.24f, wallTop + wallH * 0.08f)
+            lineTo(wallLeft + wallW * 0.30f, wallTop + wallH * 0.30f)
+            lineTo(wallLeft + wallW * 0.23f, wallTop + wallH * 0.52f)
+        }
+        drawPath(crack1, color = crackColor, style = Stroke(width = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        val crack2 = Path().apply {
+            moveTo(wallLeft + wallW * 0.78f, wallTop + wallH * 0.14f)
+            lineTo(wallLeft + wallW * 0.72f, wallTop + wallH * 0.42f)
+            lineTo(wallLeft + wallW * 0.80f, wallTop + wallH * 0.62f)
+        }
+        drawPath(crack2, color = crackColor, style = Stroke(width = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        if (hpRatio < 0.30f) {
+            // Heavy structural fracture on towers & scorched battlements
+            val crack3 = Path().apply {
+                moveTo(center.x - castleW * 0.48f, towerTopY + towerH * 0.25f)
+                lineTo(center.x - castleW * 0.40f, towerTopY + towerH * 0.48f)
+                lineTo(center.x - castleW * 0.46f, towerTopY + towerH * 0.70f)
+            }
+            val crack4 = Path().apply {
+                moveTo(center.x + castleW * 0.42f, towerTopY + towerH * 0.22f)
+                lineTo(center.x + castleW * 0.49f, towerTopY + towerH * 0.52f)
+            }
+            drawPath(crack3, color = crackColor, style = Stroke(width = 2.2f, cap = StrokeCap.Round))
+            drawPath(crack4, color = crackColor, style = Stroke(width = 2.0f, cap = StrokeCap.Round))
+        }
+
+        // Animated rising smoke wisps
+        val wispCount = if (hpRatio < 0.30f) 5 else 3
+        for (i in 0 until wispCount) {
+            val cycle = (spinPhase + i.toFloat() / wispCount.toFloat()) % 1f
+            val baseX = center.x + (i - (wispCount - 1) * 0.5f) * castleW * 0.24f
+            val driftX = sin(cycle * PI.toFloat() * 2f + i) * unit * 0.016f
+            val wy = wallTop - unit * 0.02f - cycle * unit * 0.11f
+            val wispR = unit * (0.015f + cycle * 0.024f)
+            val wispAlpha = ((1f - cycle) * if (hpRatio < 0.30f) 0.58f else 0.40f).coerceIn(0f, 1f)
+            drawCircle(
+                color = Color(0xFF18181B).copy(alpha = wispAlpha),
+                radius = wispR,
+                center = Offset(baseX + driftX, wy)
+            )
+        }
+
+        // Glowing rising fire embers below 30% HP
+        if (hpRatio < 0.30f) {
+            for (i in 0 until 4) {
+                val cycle = (spinPhase * 1.4f + i * 0.25f) % 1f
+                val ex = center.x + (i - 1.5f) * castleW * 0.26f + cos(cycle * 6f + i) * unit * 0.012f
+                val ey = wallTop + unit * 0.01f - cycle * unit * 0.12f
+                val eAlpha = (1f - cycle).coerceIn(0f, 1f)
+                drawCircle(
+                    color = BombardEmber.copy(alpha = eAlpha * 0.9f),
+                    radius = unit * (0.010f * (1f - cycle * 0.5f)),
+                    center = Offset(ex, ey)
+                )
+                drawCircle(
+                    color = SovereignGoldBright.copy(alpha = eAlpha),
+                    radius = unit * 0.005f,
+                    center = Offset(ex, ey)
+                )
+            }
+        }
+    }
+
+    // 9. Waving gilded swallowtail banner flying above the central keep
+    val poleX = center.x
+    val poleBaseY = keepPeakY + 2f
+    val poleTopY = max(unit * 0.024f, keepPeakY - castleH * 0.34f)
+    drawLine(
+        color = ModelInk,
+        start = Offset(poleX, poleBaseY),
+        end = Offset(poleX, poleTopY),
+        strokeWidth = 4.2f,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = SovereignGold,
+        start = Offset(poleX, poleBaseY),
+        end = Offset(poleX, poleTopY),
+        strokeWidth = 2.4f,
+        cap = StrokeCap.Round
+    )
+    drawCircle(color = SovereignGoldBright, radius = unit * 0.010f, center = Offset(poleX, poleTopY))
+
+    val waveA = sin(spinPhase * PI.toFloat() * 2f) * unit * 0.009f
+    val waveB = cos(spinPhase * PI.toFloat() * 2f) * unit * 0.011f
+    val flagLen = min(unit * 0.094f, (size.width - poleX - unit * 0.018f).coerceAtLeast(unit * 0.042f))
+    val flagH = unit * 0.046f
+    val swallowtail = Path().apply {
+        moveTo(poleX, poleTopY + 1f)
+        lineTo(poleX + flagLen * 0.52f, poleTopY + waveA * 0.6f)
+        lineTo(poleX + flagLen, poleTopY + waveB)
+        lineTo(poleX + flagLen * 0.72f, poleTopY + flagH * 0.50f + waveA * 0.8f)
+        lineTo(poleX + flagLen, poleTopY + flagH + waveB)
+        lineTo(poleX + flagLen * 0.52f, poleTopY + flagH + waveA * 0.6f)
+        lineTo(poleX, poleTopY + flagH)
+        close()
+    }
+    drawPath(swallowtail, color = bannerColor)
+    drawPath(swallowtail, color = SovereignGoldBright, style = Stroke(width = 1.4f, join = StrokeJoin.Round))
+    drawCircle(
+        color = bannerGlow,
+        radius = unit * 0.009f,
+        center = Offset(poleX + flagLen * 0.28f, poleTopY + flagH * 0.50f + waveA * 0.3f)
+    )
 }
 
 private fun DrawScope.drawRangeIndicator(
@@ -604,62 +1843,142 @@ private fun DrawScope.drawBuildPlotBase(
 ) {
     val c = toPx(plot)
     val unit = min(size.width, size.height)
-    val padRadius = unit * 0.068f
+    val padRadius = unit * 0.070f
+    val octRot = (PI / 8.0).toFloat()
 
+    // Selection or empty-plot interactive glow halo
     if (isSelected) {
-        drawCircle(
-            color = SovereignGold.copy(alpha = 0.28f + 0.2f * pulsePhase),
-            radius = padRadius * 1.38f,
-            center = c
-        )
-        drawCircle(
-            color = SovereignGoldBright,
-            radius = padRadius * 1.22f,
+        drawRegularPolygon(
             center = c,
-            style = Stroke(width = 3f)
+            radius = padRadius * (1.36f + 0.08f * pulsePhase),
+            sides = 8,
+            rotationRad = octRot,
+            color = SovereignGold.copy(alpha = 0.26f + 0.18f * pulsePhase)
         )
     } else if (isInteractive && isEmpty) {
-        // Gentle golden invite ring on player's empty plots
-        drawCircle(
-            color = SovereignGold.copy(alpha = 0.24f + 0.22f * pulsePhase),
-            radius = padRadius * (1.12f + 0.08f * pulsePhase),
+        drawRegularPolygon(
             center = c,
-            style = Stroke(width = 2.2f)
+            radius = padRadius * (1.20f + 0.06f * pulsePhase),
+            sides = 8,
+            rotationRad = octRot,
+            color = SovereignGold.copy(alpha = 0.12f + 0.12f * pulsePhase)
         )
     }
 
-    // Carved stone foundation plinth
-    drawCircle(
-        color = Color(0x44000000),
-        radius = padRadius,
-        center = c + Offset(2f, 3f)
+    // 1. Offset drop shadow beneath carved octagonal stone plinth
+    drawRegularPolygon(
+        center = c + Offset(2.2f, 3.4f),
+        radius = padRadius * 1.04f,
+        sides = 8,
+        rotationRad = octRot,
+        color = Color(0x5A060912)
     )
+
+    // 2. Outer beveled masonry rim octagon
+    val outerRimColor = if (isPlayer) Color(0xFF475569) else Color(0xFF3E3452)
+    val bevelFillColor = if (isPlayer) Color(0xFF64748B) else Color(0xFF56476D)
+    val innerRecessColor = if (isPlayer) Color(0xFF334155) else Color(0xFF2B223B)
+
+    drawRegularPolygon(c, padRadius * 1.03f, 8, octRot, outerRimColor)
+    drawRegularPolygon(c, padRadius * 1.03f, 8, octRot, ModelInk, strokeWidth = 2.0f)
+
+    // 3. Recessed flagstone bevel ring + subtle upper-left lighting sheen
+    drawRegularPolygon(c, padRadius * 0.85f, 8, octRot, bevelFillColor)
     drawCircle(
-        color = if (isPlayer) Color(0xFF475569) else Color(0xFF3E354D),
-        radius = padRadius,
-        center = c
-    )
-    drawCircle(
-        color = if (isPlayer) Color(0xFF64748B) else Color(0xFF564969),
-        radius = padRadius * 0.80f,
+        brush = Brush.radialGradient(
+            colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
+            center = c - Offset(padRadius * 0.28f, padRadius * 0.28f),
+            radius = padRadius * 0.95f
+        ),
+        radius = padRadius * 0.82f,
         center = c
     )
 
-    if (isEmpty && isInteractive) {
-        // Subtle '+' builder emblem in center of open plot
-        val arm = padRadius * 0.36f
+    // 4. Carved stone joint lines radiating cleanly across the flagstone bevel
+    val jointColor = Color(0x660F172A)
+    for (k in 0 until 4) {
+        val a = (PI / 4.0 + k * PI / 2.0).toFloat()
+        val cosA = cos(a)
+        val sinA = sin(a)
         drawLine(
-            color = SovereignGold.copy(alpha = 0.85f),
-            start = Offset(c.x - arm, c.y),
-            end = Offset(c.x + arm, c.y),
-            strokeWidth = 3f,
+            color = jointColor,
+            start = Offset(c.x + cosA * padRadius * 0.50f, c.y + sinA * padRadius * 0.50f),
+            end = Offset(c.x + cosA * padRadius * 0.94f, c.y + sinA * padRadius * 0.94f),
+            strokeWidth = 1.4f
+        )
+    }
+
+    // 5. Recessed inner masonry socket well
+    drawRegularPolygon(c, padRadius * 0.56f, 8, octRot, innerRecessColor)
+    drawRegularPolygon(
+        center = c,
+        radius = padRadius * 0.56f,
+        sides = 8,
+        rotationRad = octRot,
+        color = Color(0x55CBD5E1),
+        strokeWidth = 1.1f
+    )
+
+    // 6. Crisp glowing golden corner brackets when empty or selected
+    if (isSelected || (isInteractive && isEmpty)) {
+        val bracketSpan = padRadius * if (isSelected) (1.16f + 0.04f * pulsePhase) else (1.08f + 0.04f * pulsePhase)
+        val armLen = padRadius * if (isSelected) 0.42f else 0.30f
+        val bracketAlpha = if (isSelected) (0.86f + 0.14f * pulsePhase) else (0.48f + 0.34f * pulsePhase)
+        val bracketColor = (if (isSelected) SovereignGoldBright else SovereignGold).copy(alpha = bracketAlpha)
+        val strokeW = if (isSelected) 3.0f else 2.1f
+
+        for (sx in listOf(-1f, 1f)) {
+            for (sy in listOf(-1f, 1f)) {
+                val cornerX = c.x + sx * bracketSpan
+                val cornerY = c.y + sy * bracketSpan
+                val bracketPath = Path().apply {
+                    moveTo(cornerX - sx * armLen, cornerY)
+                    lineTo(cornerX, cornerY)
+                    lineTo(cornerX, cornerY - sy * armLen)
+                }
+                drawPath(
+                    path = bracketPath,
+                    color = Color(0xB0090D16).copy(alpha = bracketAlpha),
+                    style = Stroke(width = strokeW + 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = bracketPath,
+                    color = bracketColor,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+        }
+    }
+
+    // 7. Crisp '+' builder emblem in center of open interactive plot
+    if (isEmpty && isInteractive) {
+        val arm = padRadius * 0.34f
+        drawLine(
+            color = Color(0xAA0B0F1A),
+            start = Offset(c.x - arm, c.y + 1f),
+            end = Offset(c.x + arm, c.y + 1f),
+            strokeWidth = 4.6f,
             cap = StrokeCap.Round
         )
         drawLine(
-            color = SovereignGold.copy(alpha = 0.85f),
+            color = Color(0xAA0B0F1A),
+            start = Offset(c.x, c.y - arm + 1f),
+            end = Offset(c.x, c.y + arm + 1f),
+            strokeWidth = 4.6f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = SovereignGoldBright.copy(alpha = 0.88f),
+            start = Offset(c.x - arm, c.y),
+            end = Offset(c.x + arm, c.y),
+            strokeWidth = 2.6f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = SovereignGoldBright.copy(alpha = 0.88f),
             start = Offset(c.x, c.y - arm),
             end = Offset(c.x, c.y + arm),
-            strokeWidth = 3f,
+            strokeWidth = 2.6f,
             cap = StrokeCap.Round
         )
     }
@@ -766,6 +2085,8 @@ private fun DrawScope.drawTowerBody(
     val accent = type.accentColor()
     val factionColor = if (isPlayer) RoyalAzure else CrimsonBanner
     val phaseRad = pulsePhase * (Math.PI * 2.0).toFloat()
+    val inkColor = ModelInk.copy(alpha = 0.90f * alpha)
+    val outlineStroke = (r * 0.085f).coerceAtLeast(1.4f)
 
     // Upgrade flash starburst glow directly around tower after leveling up
     if (upgradeFlash > 0.02f) {
@@ -785,10 +2106,17 @@ private fun DrawScope.drawTowerBody(
 
     // Firing recoil flash aura (stronger at higher tiers)
     if (firePulse > 0.05f) {
+        val pulseR = r * (1.22f + (1f - firePulse) * (0.48f + tier * 0.09f))
         drawCircle(
-            color = accent.copy(alpha = firePulse * (0.38f + tier * 0.06f) * alpha),
-            radius = r * (1.18f + (1f - firePulse) * (0.42f + tier * 0.08f)),
+            color = accent.copy(alpha = firePulse * (0.42f + tier * 0.06f) * alpha),
+            radius = pulseR,
             center = c
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = firePulse * 0.62f * alpha),
+            radius = pulseR * 0.92f,
+            center = c,
+            style = Stroke(width = (r * 0.09f).coerceAtLeast(1.5f))
         )
     }
 
@@ -802,25 +2130,53 @@ private fun DrawScope.drawTowerBody(
         )
     }
 
+    // Offset realistic ground drop shadow beneath tower pedestal
+    val shadowCenter = c + Offset(r * 0.14f, r * 0.22f)
+    if (tier == 1) {
+        drawCircle(
+            color = Color(0x62050811).copy(alpha = 0.56f * alpha),
+            radius = r * 1.12f,
+            center = shadowCenter
+        )
+    } else {
+        drawRegularPolygon(
+            center = shadowCenter,
+            radius = r * (if (tier >= 4) 1.25f else 1.18f),
+            sides = 8,
+            rotationRad = (Math.PI / 8.0).toFloat(),
+            color = Color(0x66050811).copy(alpha = 0.58f * alpha)
+        )
+    }
+
     // --- Architectural Base / Pedestal Evolution (Lv.1 -> Lv.2 -> Lv.3 -> Lv.4) ---
     when (tier) {
         1 -> {
-            // Lv.1: Classic circular faction ring + dark stone core
+            // Lv.1: Classic circular faction ring + shaded stone core + crisp dark ink outline
             drawCircle(color = factionColor.copy(alpha = alpha), radius = r * 1.06f, center = c)
+            drawCircle(
+                color = inkColor,
+                radius = r * 1.06f,
+                center = c,
+                style = Stroke(width = outlineStroke)
+            )
             drawCircle(color = Color(0xFF1E2638).copy(alpha = alpha), radius = r * 0.88f, center = c)
         }
 
         2 -> {
-            // Lv.2: Reinforced octagonal stone/steel parapet + metallic rivets
-            drawRegularPolygon(c, r * 1.14f, 8, (Math.PI / 8.0).toFloat(), factionColor.copy(alpha = alpha))
-            drawRegularPolygon(c, r * 1.02f, 8, (Math.PI / 8.0).toFloat(), Color(0xFF475569).copy(alpha = alpha))
-            drawRegularPolygon(c, r * 0.86f, 8, (Math.PI / 8.0).toFloat(), Color(0xFF1E2638).copy(alpha = alpha))
+            // Lv.2: Reinforced octagonal stone/steel parapet + metallic rivets + ink outline
+            val rot = (Math.PI / 8.0).toFloat()
+            drawRegularPolygon(c, r * 1.14f, 8, rot, factionColor.copy(alpha = alpha))
+            drawRegularPolygon(c, r * 1.14f, 8, rot, inkColor, strokeWidth = outlineStroke)
+            drawRegularPolygon(c, r * 1.02f, 8, rot, Color(0xFF475569).copy(alpha = alpha))
+            drawRegularPolygon(c, r * 0.86f, 8, rot, Color(0xFF1E2638).copy(alpha = alpha))
             for (k in 0 until 4) {
                 val a = (Math.PI / 4.0 + k * Math.PI / 2.0).toFloat()
+                val rivetPos = c + Offset(cos(a) * r * 0.94f, sin(a) * r * 0.94f)
+                drawCircle(color = inkColor, radius = r * 0.13f, center = rivetPos)
                 drawCircle(
-                    color = Color(0xFFCBD5E1).copy(alpha = 0.85f * alpha),
-                    radius = r * 0.10f,
-                    center = c + Offset(cos(a) * r * 0.94f, sin(a) * r * 0.94f)
+                    color = Color(0xFFE2E8F0).copy(alpha = 0.90f * alpha),
+                    radius = r * 0.095f,
+                    center = rivetPos
                 )
             }
         }
@@ -830,10 +2186,12 @@ private fun DrawScope.drawTowerBody(
             for (k in 0 until 4) {
                 val a = (Math.PI / 4.0 + k * Math.PI / 2.0).toFloat()
                 val merlon = c + Offset(cos(a) * r * 0.96f, sin(a) * r * 0.96f)
-                drawCircle(color = SovereignGold.copy(alpha = alpha), radius = r * 0.28f, center = merlon)
-                drawCircle(color = factionColor.copy(alpha = alpha), radius = r * 0.19f, center = merlon)
+                drawCircle(color = inkColor, radius = r * 0.31f, center = merlon)
+                drawCircle(color = SovereignGold.copy(alpha = alpha), radius = r * 0.27f, center = merlon)
+                drawCircle(color = factionColor.copy(alpha = alpha), radius = r * 0.18f, center = merlon)
             }
             drawRegularPolygon(c, r * 1.12f, 8, 0f, SovereignGold.copy(alpha = alpha))
+            drawRegularPolygon(c, r * 1.12f, 8, 0f, inkColor, strokeWidth = outlineStroke)
             drawCircle(color = factionColor.copy(alpha = alpha), radius = r * 0.98f, center = c)
             drawCircle(color = Color(0xFF171E2E).copy(alpha = alpha), radius = r * 0.84f, center = c)
         }
@@ -846,7 +2204,16 @@ private fun DrawScope.drawTowerBody(
                 innerRadius = r * 1.04f,
                 points = 8,
                 rotationRad = phaseRad * 0.12f,
-                color = SovereignGoldBright.copy(alpha = 0.92f * alpha)
+                color = SovereignGoldBright.copy(alpha = 0.94f * alpha)
+            )
+            drawStarPolygon(
+                center = c,
+                outerRadius = r * 1.30f,
+                innerRadius = r * 1.04f,
+                points = 8,
+                rotationRad = phaseRad * 0.12f,
+                color = inkColor,
+                strokeWidth = (outlineStroke * 0.85f).coerceAtLeast(1.1f)
             )
             drawRegularPolygon(c, r * 1.12f, 8, (Math.PI / 8.0).toFloat(), factionColor.copy(alpha = alpha))
             drawCircle(
@@ -859,6 +2226,20 @@ private fun DrawScope.drawTowerBody(
         }
     }
 
+    // Subtle metallic/stone top-left radial highlight sheen across pedestal
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.24f * alpha),
+                Color.Transparent
+            ),
+            center = c - Offset(r * 0.30f, r * 0.30f),
+            radius = r * 1.05f
+        ),
+        radius = r * 0.96f,
+        center = c
+    )
+
     // --- Tower-Specific Weapon & Structure Visual Evolution ---
     when (type) {
         TowerType.ARCHER -> {
@@ -869,24 +2250,22 @@ private fun DrawScope.drawTowerBody(
 
             when (tier) {
                 1 -> {
-                    // Lv.1 Watchtower: Warm wooden deck, single timber bow limb & golden arrow
+                    // Lv.1 Watchtower: Warm wooden deck, outlined timber bow limb & golden arrow
                     drawCircle(color = Color(0xFF9A6B3F).copy(alpha = alpha), radius = r * 0.72f, center = c)
+                    drawCircle(color = inkColor, radius = r * 0.72f, center = c, style = Stroke(width = outlineStroke * 0.85f))
                     val limbCenter = c + Offset(dx * r * 0.34f, dy * r * 0.34f)
-                    drawLine(
-                        color = Color(0xFF5C3A1E).copy(alpha = alpha),
-                        start = limbCenter - Offset(px * r * 0.52f, py * r * 0.52f),
-                        end = limbCenter + Offset(px * r * 0.52f, py * r * 0.52f),
-                        strokeWidth = (r * 0.18f).coerceAtLeast(2.2f),
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = SovereignGoldBright.copy(alpha = alpha),
-                        start = c - Offset(dx * r * 0.22f, dy * r * 0.22f),
-                        end = c + Offset(dx * r * 0.96f, dy * r * 0.96f),
-                        strokeWidth = (r * 0.20f).coerceAtLeast(2.6f),
-                        cap = StrokeCap.Round
-                    )
-                    drawCircle(color = ParchmentInk.copy(alpha = alpha), radius = r * 0.22f, center = c)
+                    val limbStart = limbCenter - Offset(px * r * 0.52f, py * r * 0.52f)
+                    val limbEnd = limbCenter + Offset(px * r * 0.52f, py * r * 0.52f)
+                    val arrowTip = c + Offset(dx * r * 0.98f, dy * r * 0.98f)
+                    drawLine(inkColor, limbStart, limbEnd, strokeWidth = (r * 0.27f).coerceAtLeast(3.4f), cap = StrokeCap.Round)
+                    drawLine(Color(0xFF6B4223).copy(alpha = alpha), limbStart, limbEnd, strokeWidth = (r * 0.18f).coerceAtLeast(2.2f), cap = StrokeCap.Round)
+                    drawLine(inkColor, c - Offset(dx * r * 0.24f, dy * r * 0.24f), arrowTip, strokeWidth = (r * 0.29f).coerceAtLeast(3.8f), cap = StrokeCap.Round)
+                    drawLine(SovereignGoldBright.copy(alpha = alpha), c - Offset(dx * r * 0.22f, dy * r * 0.22f), arrowTip, strokeWidth = (r * 0.19f).coerceAtLeast(2.5f), cap = StrokeCap.Round)
+                    drawCircle(color = inkColor, radius = r * 0.25f, center = c)
+                    drawCircle(color = ParchmentInk.copy(alpha = alpha), radius = r * 0.19f, center = c)
+                    if (firePulse > 0.10f) {
+                        drawMuzzleSpark(arrowTip, r * 0.34f, SovereignGoldBright, firePulse * alpha)
+                    }
                 }
 
                 2 -> {
@@ -902,45 +2281,24 @@ private fun DrawScope.drawTowerBody(
                     val leftTip = c + Offset(dx * r * 0.12f - px * r * 0.64f, dy * r * 0.12f - py * r * 0.64f)
                     val rightTip = c + Offset(dx * r * 0.12f + px * r * 0.64f, dy * r * 0.12f + py * r * 0.64f)
                     val stringNock = c - Offset(dx * r * 0.26f, dy * r * 0.26f)
-                    // Bowstring
-                    drawLine(
-                        color = ParchmentInk.copy(alpha = 0.75f * alpha),
-                        start = leftTip,
-                        end = stringNock,
-                        strokeWidth = (r * 0.08f).coerceAtLeast(1.1f)
-                    )
-                    drawLine(
-                        color = ParchmentInk.copy(alpha = 0.75f * alpha),
-                        start = rightTip,
-                        end = stringNock,
-                        strokeWidth = (r * 0.08f).coerceAtLeast(1.1f)
-                    )
-                    // Swept recurve steel limbs
-                    drawLine(
-                        color = Color(0xFF94A3B8).copy(alpha = alpha),
-                        start = limbBase,
-                        end = leftTip,
-                        strokeWidth = (r * 0.20f).coerceAtLeast(2.4f),
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = Color(0xFF94A3B8).copy(alpha = alpha),
-                        start = limbBase,
-                        end = rightTip,
-                        strokeWidth = (r * 0.20f).coerceAtLeast(2.4f),
-                        cap = StrokeCap.Round
-                    )
+                    val boltTip = c + Offset(dx * r * 1.08f, dy * r * 1.08f)
+                    drawLine(ParchmentInk.copy(alpha = 0.78f * alpha), leftTip, stringNock, strokeWidth = (r * 0.08f).coerceAtLeast(1.1f))
+                    drawLine(ParchmentInk.copy(alpha = 0.78f * alpha), rightTip, stringNock, strokeWidth = (r * 0.08f).coerceAtLeast(1.1f))
+                    // Outlined swept recurve steel limbs
+                    drawLine(inkColor, limbBase, leftTip, strokeWidth = (r * 0.28f).coerceAtLeast(3.6f), cap = StrokeCap.Round)
+                    drawLine(inkColor, limbBase, rightTip, strokeWidth = (r * 0.28f).coerceAtLeast(3.6f), cap = StrokeCap.Round)
+                    drawLine(Color(0xFFCBD5E1).copy(alpha = alpha), limbBase, leftTip, strokeWidth = (r * 0.19f).coerceAtLeast(2.3f), cap = StrokeCap.Round)
+                    drawLine(Color(0xFFCBD5E1).copy(alpha = alpha), limbBase, rightTip, strokeWidth = (r * 0.19f).coerceAtLeast(2.3f), cap = StrokeCap.Round)
                     drawCircle(color = SovereignGold.copy(alpha = alpha), radius = r * 0.11f, center = leftTip)
                     drawCircle(color = SovereignGold.copy(alpha = alpha), radius = r * 0.11f, center = rightTip)
-                    // Steel-gold bolt
-                    drawLine(
-                        color = SovereignGoldBright.copy(alpha = alpha),
-                        start = stringNock,
-                        end = c + Offset(dx * r * 1.06f, dy * r * 1.06f),
-                        strokeWidth = (r * 0.21f).coerceAtLeast(2.8f),
-                        cap = StrokeCap.Round
-                    )
-                    drawCircle(color = SovereignGold.copy(alpha = alpha), radius = r * 0.24f, center = c)
+                    // Outlined steel-gold bolt
+                    drawLine(inkColor, stringNock, boltTip, strokeWidth = (r * 0.30f).coerceAtLeast(3.9f), cap = StrokeCap.Round)
+                    drawLine(SovereignGoldBright.copy(alpha = alpha), stringNock, boltTip, strokeWidth = (r * 0.20f).coerceAtLeast(2.6f), cap = StrokeCap.Round)
+                    drawCircle(color = inkColor, radius = r * 0.27f, center = c)
+                    drawCircle(color = SovereignGold.copy(alpha = alpha), radius = r * 0.21f, center = c)
+                    if (firePulse > 0.10f) {
+                        drawMuzzleSpark(boltTip, r * 0.40f, SovereignGoldBright, firePulse * alpha)
+                    }
                 }
 
                 3 -> {
@@ -952,94 +2310,65 @@ private fun DrawScope.drawTowerBody(
                         center = c,
                         style = Stroke(width = (r * 0.10f).coerceAtLeast(1.5f))
                     )
-                    // Wide double-prodded crossbow crossbar
                     val crossCenter = c + Offset(dx * r * 0.36f, dy * r * 0.36f)
-                    drawLine(
-                        color = Color(0xFFCBD5E1).copy(alpha = alpha),
-                        start = crossCenter - Offset(px * r * 0.72f, py * r * 0.72f),
-                        end = crossCenter + Offset(px * r * 0.72f, py * r * 0.72f),
-                        strokeWidth = (r * 0.20f).coerceAtLeast(2.6f),
-                        cap = StrokeCap.Round
-                    )
-                    // Twin parallel golden bolts!
+                    val crossStart = crossCenter - Offset(px * r * 0.72f, py * r * 0.72f)
+                    val crossEnd = crossCenter + Offset(px * r * 0.72f, py * r * 0.72f)
+                    drawLine(inkColor, crossStart, crossEnd, strokeWidth = (r * 0.29f).coerceAtLeast(3.8f), cap = StrokeCap.Round)
+                    drawLine(Color(0xFFCBD5E1).copy(alpha = alpha), crossStart, crossEnd, strokeWidth = (r * 0.20f).coerceAtLeast(2.5f), cap = StrokeCap.Round)
                     for (sideSign in listOf(-1f, 1f)) {
                         val offset = Offset(px * r * 0.28f * sideSign, py * r * 0.28f * sideSign)
+                        val tip = c + offset + Offset(dx * r * 1.10f, dy * r * 1.10f)
                         drawLine(
-                            color = Color(0xFF0F172A).copy(alpha = alpha),
+                            color = inkColor,
                             start = c + offset - Offset(dx * r * 0.30f, dy * r * 0.30f),
-                            end = c + offset + Offset(dx * r * 0.90f, dy * r * 0.90f),
-                            strokeWidth = (r * 0.24f).coerceAtLeast(3.0f),
+                            end = tip,
+                            strokeWidth = (r * 0.28f).coerceAtLeast(3.4f),
                             cap = StrokeCap.Round
                         )
                         drawLine(
                             color = SovereignGoldBright.copy(alpha = alpha),
                             start = c + offset - Offset(dx * r * 0.22f, dy * r * 0.22f),
-                            end = c + offset + Offset(dx * r * 1.08f, dy * r * 1.08f),
+                            end = tip,
                             strokeWidth = (r * 0.16f).coerceAtLeast(2.2f),
                             cap = StrokeCap.Round
                         )
+                        if (firePulse > 0.10f) {
+                            drawMuzzleSpark(tip, r * 0.32f, SovereignGoldBright, firePulse * alpha)
+                        }
                     }
-                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.22f, center = c)
+                    drawCircle(color = inkColor, radius = r * 0.26f, center = c)
+                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.20f, center = c)
                 }
 
                 else -> {
                     // Lv.4 Sovereign Ballista: Royal gilded turret, twin torsion arms, glowing azure-gold siege spear
                     drawCircle(color = Color(0xFF1E293B).copy(alpha = alpha), radius = r * 0.78f, center = c)
                     drawRegularPolygon(c, r * 0.64f, 6, pixelAimAngle, Color(0xFF334155).copy(alpha = alpha))
-                    // Ornate swept golden siege ballista arms
                     val armHub = c + Offset(dx * r * 0.38f, dy * r * 0.38f)
                     val leftArm = c + Offset(dx * r * 0.04f - px * r * 0.84f, dy * r * 0.04f - py * r * 0.84f)
                     val rightArm = c + Offset(dx * r * 0.04f + px * r * 0.84f, dy * r * 0.04f + py * r * 0.84f)
                     val nock = c - Offset(dx * r * 0.38f, dy * r * 0.38f)
-                    // Glowing energy bowstring
-                    drawLine(
-                        color = FrostCyan.copy(alpha = 0.85f * alpha),
-                        start = leftArm,
-                        end = nock,
-                        strokeWidth = (r * 0.10f).coerceAtLeast(1.4f)
-                    )
-                    drawLine(
-                        color = FrostCyan.copy(alpha = 0.85f * alpha),
-                        start = rightArm,
-                        end = nock,
-                        strokeWidth = (r * 0.10f).coerceAtLeast(1.4f)
-                    )
-                    // Heavy gilded torsion limbs
-                    drawLine(
-                        color = SovereignGold.copy(alpha = alpha),
-                        start = armHub,
-                        end = leftArm,
-                        strokeWidth = (r * 0.24f).coerceAtLeast(3.0f),
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = SovereignGold.copy(alpha = alpha),
-                        start = armHub,
-                        end = rightArm,
-                        strokeWidth = (r * 0.24f).coerceAtLeast(3.0f),
-                        cap = StrokeCap.Round
-                    )
-                    // Twin glowing torsion coils
-                    drawCircle(color = FrostCyan.copy(alpha = alpha), radius = r * 0.15f, center = leftArm)
-                    drawCircle(color = FrostCyan.copy(alpha = alpha), radius = r * 0.15f, center = rightArm)
-                    // Royal siege spear rail & blazing spearhead
+                    drawLine(FrostCyan.copy(alpha = 0.85f * alpha), leftArm, nock, strokeWidth = (r * 0.10f).coerceAtLeast(1.4f))
+                    drawLine(FrostCyan.copy(alpha = 0.85f * alpha), rightArm, nock, strokeWidth = (r * 0.10f).coerceAtLeast(1.4f))
+                    // Heavy gilded torsion limbs with dark ink outlines
+                    drawLine(inkColor, armHub, leftArm, strokeWidth = (r * 0.32f).coerceAtLeast(4.2f), cap = StrokeCap.Round)
+                    drawLine(inkColor, armHub, rightArm, strokeWidth = (r * 0.32f).coerceAtLeast(4.2f), cap = StrokeCap.Round)
+                    drawLine(SovereignGold.copy(alpha = alpha), armHub, leftArm, strokeWidth = (r * 0.23f).coerceAtLeast(2.9f), cap = StrokeCap.Round)
+                    drawLine(SovereignGold.copy(alpha = alpha), armHub, rightArm, strokeWidth = (r * 0.23f).coerceAtLeast(2.9f), cap = StrokeCap.Round)
+                    drawCircle(color = inkColor, radius = r * 0.18f, center = leftArm)
+                    drawCircle(color = inkColor, radius = r * 0.18f, center = rightArm)
+                    drawCircle(color = FrostCyan.copy(alpha = alpha), radius = r * 0.14f, center = leftArm)
+                    drawCircle(color = FrostCyan.copy(alpha = alpha), radius = r * 0.14f, center = rightArm)
                     val spearTip = c + Offset(dx * r * 1.24f, dy * r * 1.24f)
-                    drawLine(
-                        color = Color(0xFFFFFBEB).copy(alpha = alpha),
-                        start = nock,
-                        end = spearTip,
-                        strokeWidth = (r * 0.24f).coerceAtLeast(3.0f),
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = SovereignGoldBright.copy(alpha = alpha),
-                        start = c - Offset(dx * r * 0.15f, dy * r * 0.15f),
-                        end = spearTip,
-                        strokeWidth = (r * 0.14f).coerceAtLeast(1.8f),
-                        cap = StrokeCap.Round
-                    )
-                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.26f, center = c)
-                    drawCircle(color = Color.White.copy(alpha = 0.9f * alpha), radius = r * 0.12f, center = c)
+                    drawLine(inkColor, nock, spearTip, strokeWidth = (r * 0.33f).coerceAtLeast(4.2f), cap = StrokeCap.Round)
+                    drawLine(Color(0xFFFFFBEB).copy(alpha = alpha), nock, spearTip, strokeWidth = (r * 0.23f).coerceAtLeast(2.9f), cap = StrokeCap.Round)
+                    drawLine(SovereignGoldBright.copy(alpha = alpha), c - Offset(dx * r * 0.15f, dy * r * 0.15f), spearTip, strokeWidth = (r * 0.13f).coerceAtLeast(1.7f), cap = StrokeCap.Round)
+                    drawCircle(color = inkColor, radius = r * 0.29f, center = c)
+                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.24f, center = c)
+                    drawCircle(color = Color.White.copy(alpha = 0.92f * alpha), radius = r * 0.11f, center = c)
+                    if (firePulse > 0.10f) {
+                        drawMuzzleSpark(spearTip, r * 0.48f, FrostCyan, firePulse * alpha)
+                    }
                 }
             }
         }
@@ -1047,7 +2376,7 @@ private fun DrawScope.drawTowerBody(
         TowerType.ARCANE -> {
             when (tier) {
                 1 -> {
-                    // Lv.1 Apprentice Crystal: Single violet diamond crystal
+                    // Lv.1 Apprentice Crystal: Faceted violet diamond crystal with crisp dark contour
                     val diamond = Path().apply {
                         moveTo(c.x, c.y - r * 0.82f)
                         lineTo(c.x + r * 0.56f, c.y)
@@ -1055,7 +2384,15 @@ private fun DrawScope.drawTowerBody(
                         lineTo(c.x - r * 0.56f, c.y)
                         close()
                     }
+                    val litFacet = Path().apply {
+                        moveTo(c.x, c.y - r * 0.82f)
+                        lineTo(c.x, c.y)
+                        lineTo(c.x - r * 0.56f, c.y)
+                        close()
+                    }
                     drawPath(diamond, color = ArcaneViolet.copy(alpha = alpha))
+                    drawPath(litFacet, color = Color(0xFFD8B4FE).copy(alpha = 0.55f * alpha))
+                    drawPath(diamond, color = inkColor, style = Stroke(width = outlineStroke, join = StrokeJoin.Round))
                     drawCircle(color = Color(0xFFE9D5FF).copy(alpha = alpha), radius = r * 0.26f, center = c)
                 }
 
@@ -1082,25 +2419,22 @@ private fun DrawScope.drawTowerBody(
                         close()
                     }
                     drawPath(outerDiamond, color = ArcaneViolet.copy(alpha = alpha))
+                    drawPath(outerDiamond, color = inkColor, style = Stroke(width = outlineStroke, join = StrokeJoin.Round))
                     drawPath(innerDiamond, color = Color(0xFFD8B4FE).copy(alpha = alpha))
-                    drawCircle(color = Color.White.copy(alpha = 0.9f * alpha), radius = r * 0.20f, center = c)
-                    // 2 orbiting mana motes
+                    drawCircle(color = Color.White.copy(alpha = 0.92f * alpha), radius = r * 0.20f, center = c)
                     for (k in 0 until 2) {
                         val a = phaseRad + k * Math.PI.toFloat()
                         val orb = c + Offset(cos(a) * r * 0.78f, sin(a) * r * 0.78f)
-                        drawCircle(color = Color(0xFFF3E8FF).copy(alpha = alpha), radius = r * 0.16f, center = orb)
+                        drawCircle(color = inkColor, radius = r * 0.19f, center = orb)
+                        drawCircle(color = Color(0xFFF3E8FF).copy(alpha = alpha), radius = r * 0.15f, center = orb)
                     }
                 }
 
                 3 -> {
                     // Lv.3 Archmage Sanctum: Twin-spired violet prism with gold inlay + 3 orbiting golden-violet runes
+                    drawCircle(color = Color(0xFF3B0764).copy(alpha = 0.85f * alpha), radius = r * 0.76f, center = c)
                     drawCircle(
-                        color = Color(0xFF3B0764).copy(alpha = 0.85f * alpha),
-                        radius = r * 0.76f,
-                        center = c
-                    )
-                    drawCircle(
-                        color = SovereignGold.copy(alpha = 0.75f * alpha),
+                        color = SovereignGold.copy(alpha = 0.78f * alpha),
                         radius = r * 0.72f,
                         center = c,
                         style = Stroke(
@@ -1108,7 +2442,6 @@ private fun DrawScope.drawTowerBody(
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
                         )
                     )
-                    // Twin side crystal spires + tall central obelisk
                     for (sideSign in listOf(-1f, 1f)) {
                         val sc = c + Offset(r * 0.34f * sideSign, 0f)
                         val sideCrystal = Path().apply {
@@ -1119,6 +2452,7 @@ private fun DrawScope.drawTowerBody(
                             close()
                         }
                         drawPath(sideCrystal, color = Color(0xFF9333EA).copy(alpha = alpha))
+                        drawPath(sideCrystal, color = inkColor, style = Stroke(width = outlineStroke * 0.75f, join = StrokeJoin.Round))
                     }
                     val mainCrystal = Path().apply {
                         moveTo(c.x, c.y - r * 0.96f)
@@ -1130,15 +2464,15 @@ private fun DrawScope.drawTowerBody(
                     drawPath(mainCrystal, color = ArcaneViolet.copy(alpha = alpha))
                     drawPath(
                         mainCrystal,
-                        color = SovereignGoldBright.copy(alpha = 0.85f * alpha),
-                        style = Stroke(width = (r * 0.08f).coerceAtLeast(1.2f))
+                        color = SovereignGoldBright.copy(alpha = 0.88f * alpha),
+                        style = Stroke(width = (r * 0.09f).coerceAtLeast(1.3f))
                     )
                     drawCircle(color = Color(0xFFFAF5FF).copy(alpha = alpha), radius = r * 0.26f, center = c)
-                    // 3 orbiting runes
                     for (k in 0 until 3) {
                         val a = phaseRad + (k * 2.0 * Math.PI / 3.0).toFloat()
                         val orb = c + Offset(cos(a) * r * 0.86f, sin(a) * r * 0.86f)
-                        drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.16f, center = orb)
+                        drawCircle(color = inkColor, radius = r * 0.19f, center = orb)
+                        drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.15f, center = orb)
                         drawCircle(color = Color.White.copy(alpha = alpha), radius = r * 0.08f, center = orb)
                     }
                 }
@@ -1146,9 +2480,8 @@ private fun DrawScope.drawTowerBody(
                 else -> {
                     // Lv.4 Astral Nexus: Celestial 6-point astral prism + counter-rotating astrolabe rings + 4 star motes
                     drawCircle(color = Color(0xFF2E1065).copy(alpha = 0.92f * alpha), radius = r * 0.82f, center = c)
-                    // Astrolabe rings
                     drawCircle(
-                        color = SovereignGoldBright.copy(alpha = 0.85f * alpha),
+                        color = SovereignGoldBright.copy(alpha = 0.88f * alpha),
                         radius = r * 0.84f,
                         center = c,
                         style = Stroke(width = (r * 0.10f).coerceAtLeast(1.6f))
@@ -1163,6 +2496,15 @@ private fun DrawScope.drawTowerBody(
                     )
                     drawStarPolygon(
                         center = c,
+                        outerRadius = r * 0.96f,
+                        innerRadius = r * 0.42f,
+                        points = 6,
+                        rotationRad = phaseRad * 0.35f,
+                        color = inkColor,
+                        strokeWidth = outlineStroke * 0.75f
+                    )
+                    drawStarPolygon(
+                        center = c,
                         outerRadius = r * 0.64f,
                         innerRadius = r * 0.28f,
                         points = 6,
@@ -1171,35 +2513,44 @@ private fun DrawScope.drawTowerBody(
                     )
                     drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.30f, center = c)
                     drawCircle(color = Color.White.copy(alpha = alpha), radius = r * 0.18f, center = c)
-                    // 4 blazing astral motes
                     for (k in 0 until 4) {
                         val a = phaseRad + (k * Math.PI / 2.0).toFloat()
                         val orb = c + Offset(cos(a) * r * 0.98f, sin(a) * r * 0.98f)
-                        drawCircle(color = Color(0xFFF3E8FF).copy(alpha = alpha), radius = r * 0.16f, center = orb)
-                        drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.09f, center = orb)
+                        drawCircle(color = inkColor, radius = r * 0.19f, center = orb)
+                        drawCircle(color = Color(0xFFF3E8FF).copy(alpha = alpha), radius = r * 0.15f, center = orb)
+                        drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.085f, center = orb)
                     }
                 }
+            }
+
+            // Radiant arcane glyph glow ring when casting
+            if (firePulse > 0.08f) {
+                val ringR = r * (0.88f + (1f - firePulse) * 0.65f)
+                drawCircle(
+                    color = Color(0xFFF3E8FF).copy(alpha = firePulse * 0.85f * alpha),
+                    radius = ringR,
+                    center = c,
+                    style = Stroke(width = (r * 0.11f).coerceAtLeast(1.8f))
+                )
+                drawMuzzleSpark(c, r * 0.62f, Color(0xFFE9D5FF), firePulse * 0.85f * alpha)
             }
         }
 
         TowerType.FROST -> {
             when (tier) {
                 1 -> {
-                    // Lv.1 Rime Pillar: Circular glacial basin + 6-point snowflake spokes
+                    // Lv.1 Rime Pillar: Circular glacial basin + dark-outlined 6-point snowflake spokes
                     drawCircle(color = Color(0xFF0E7490).copy(alpha = alpha), radius = r * 0.74f, center = c)
+                    drawCircle(color = inkColor, radius = r * 0.74f, center = c, style = Stroke(width = outlineStroke * 0.8f))
                     for (k in 0..2) {
                         val angle = k * (Math.PI / 3.0)
                         val sx = (cos(angle) * r * 0.74f).toFloat()
                         val sy = (sin(angle) * r * 0.74f).toFloat()
-                        drawLine(
-                            color = Color(0xFFBAE6FD).copy(alpha = alpha),
-                            start = c - Offset(sx, sy),
-                            end = c + Offset(sx, sy),
-                            strokeWidth = (r * 0.16f).coerceAtLeast(2.2f),
-                            cap = StrokeCap.Round
-                        )
+                        drawLine(inkColor, c - Offset(sx, sy), c + Offset(sx, sy), strokeWidth = (r * 0.25f).coerceAtLeast(3.2f), cap = StrokeCap.Round)
+                        drawLine(Color(0xFFBAE6FD).copy(alpha = alpha), c - Offset(sx, sy), c + Offset(sx, sy), strokeWidth = (r * 0.15f).coerceAtLeast(2.0f), cap = StrokeCap.Round)
                     }
                     drawCircle(color = FrostCyan.copy(alpha = alpha), radius = r * 0.28f, center = c)
+                    drawCircle(color = Color.White.copy(alpha = 0.85f * alpha), radius = r * 0.12f, center = c)
                 }
 
                 2 -> {
@@ -1221,6 +2572,15 @@ private fun DrawScope.drawTowerBody(
                         rotationRad = (Math.PI / 6.0).toFloat(),
                         color = Color(0xFFBAE6FD).copy(alpha = alpha)
                     )
+                    drawStarPolygon(
+                        center = c,
+                        outerRadius = r * 0.82f,
+                        innerRadius = r * 0.36f,
+                        points = 6,
+                        rotationRad = (Math.PI / 6.0).toFloat(),
+                        color = inkColor,
+                        strokeWidth = outlineStroke * 0.7f
+                    )
                     drawRegularPolygon(c, r * 0.34f, 4, 0f, FrostCyan.copy(alpha = alpha))
                     drawCircle(color = Color(0xFFE0F2FE).copy(alpha = alpha), radius = r * 0.16f, center = c)
                 }
@@ -1238,6 +2598,15 @@ private fun DrawScope.drawTowerBody(
                     )
                     drawStarPolygon(
                         center = c,
+                        outerRadius = r * 0.92f,
+                        innerRadius = r * 0.44f,
+                        points = 8,
+                        rotationRad = (Math.PI / 8.0).toFloat(),
+                        color = inkColor,
+                        strokeWidth = outlineStroke * 0.7f
+                    )
+                    drawStarPolygon(
+                        center = c,
                         outerRadius = r * 0.58f,
                         innerRadius = r * 0.28f,
                         points = 8,
@@ -1245,11 +2614,11 @@ private fun DrawScope.drawTowerBody(
                         color = Color(0xFFE0F2FE).copy(alpha = alpha)
                     )
                     drawCircle(color = Color.White.copy(alpha = 0.95f * alpha), radius = r * 0.20f, center = c)
-                    // 3 orbiting crystal shards
                     for (k in 0 until 3) {
                         val a = -phaseRad + (k * 2.0 * Math.PI / 3.0).toFloat()
                         val sc = c + Offset(cos(a) * r * 0.92f, sin(a) * r * 0.92f)
                         drawRegularPolygon(sc, r * 0.17f, 4, a, Color(0xFFBAE6FD).copy(alpha = alpha))
+                        drawRegularPolygon(sc, r * 0.17f, 4, a, inkColor, strokeWidth = 1.0f)
                     }
                 }
 
@@ -1272,6 +2641,15 @@ private fun DrawScope.drawTowerBody(
                     )
                     drawStarPolygon(
                         center = c,
+                        outerRadius = r * 1.04f,
+                        innerRadius = r * 0.52f,
+                        points = 12,
+                        rotationRad = phaseRad * 0.18f,
+                        color = inkColor,
+                        strokeWidth = outlineStroke * 0.65f
+                    )
+                    drawStarPolygon(
+                        center = c,
                         outerRadius = r * 0.72f,
                         innerRadius = r * 0.34f,
                         points = 6,
@@ -1280,13 +2658,23 @@ private fun DrawScope.drawTowerBody(
                     )
                     drawRegularPolygon(c, r * 0.32f, 4, phaseRad * 0.3f, SovereignGoldBright.copy(alpha = alpha))
                     drawCircle(color = Color.White.copy(alpha = alpha), radius = r * 0.18f, center = c)
-                    // 4 orbiting ice-crown diamonds
                     for (k in 0 until 4) {
                         val a = -phaseRad + (k * Math.PI / 2.0).toFloat()
                         val sc = c + Offset(cos(a) * r * 1.02f, sin(a) * r * 1.02f)
                         drawRegularPolygon(sc, r * 0.18f, 4, a, Color(0xFFE0F2FE).copy(alpha = alpha))
+                        drawRegularPolygon(sc, r * 0.18f, 4, a, inkColor, strokeWidth = 1.0f)
                     }
                 }
+            }
+
+            if (firePulse > 0.08f) {
+                val cryoR = r * (0.95f + (1f - firePulse) * 0.72f)
+                drawCircle(
+                    color = Color(0xFFE0F2FE).copy(alpha = firePulse * 0.85f * alpha),
+                    radius = cryoR,
+                    center = c,
+                    style = Stroke(width = (r * 0.10f).coerceAtLeast(1.6f))
+                )
             }
         }
 
@@ -1298,51 +2686,33 @@ private fun DrawScope.drawTowerBody(
 
             when (tier) {
                 1 -> {
-                    // Lv.1 Iron Mortar: Stone platform + single iron cannon barrel + ember core
+                    // Lv.1 Iron Mortar: Stone platform + single iron cannon barrel + metallic specular highlight
                     drawCircle(color = Color(0xFF334155).copy(alpha = alpha), radius = r * 0.75f, center = c)
+                    drawCircle(color = inkColor, radius = r * 0.75f, center = c, style = Stroke(width = outlineStroke * 0.8f))
                     val barrelEnd = c + Offset(dx * r * 1.00f, dy * r * 1.00f)
-                    drawLine(
-                        color = Color(0xFF0F172A).copy(alpha = alpha),
-                        start = c - Offset(dx * r * 0.24f, dy * r * 0.24f),
-                        end = barrelEnd,
-                        strokeWidth = r * 0.58f,
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = Color(0xFF475569).copy(alpha = alpha),
-                        start = c + Offset(dx * r * 0.08f, dy * r * 0.08f),
-                        end = c + Offset(dx * r * 0.84f, dy * r * 0.84f),
-                        strokeWidth = r * 0.17f,
-                        cap = StrokeCap.Round
-                    )
-                    if (firePulse > 0.15f) {
-                        drawCircle(
-                            color = SovereignGoldBright.copy(alpha = firePulse * 0.85f * alpha),
-                            radius = r * 0.28f,
-                            center = barrelEnd
-                        )
+                    drawLine(inkColor, c - Offset(dx * r * 0.26f, dy * r * 0.26f), barrelEnd, strokeWidth = r * 0.68f, cap = StrokeCap.Round)
+                    drawLine(Color(0xFF1E293B).copy(alpha = alpha), c - Offset(dx * r * 0.24f, dy * r * 0.24f), barrelEnd, strokeWidth = r * 0.56f, cap = StrokeCap.Round)
+                    drawLine(Color(0xFF64748B).copy(alpha = alpha), c + Offset(dx * r * 0.06f, dy * r * 0.06f), c + Offset(dx * r * 0.84f, dy * r * 0.84f), strokeWidth = r * 0.17f, cap = StrokeCap.Round)
+                    if (firePulse > 0.10f) {
+                        drawMuzzleSpark(barrelEnd, r * 0.48f, SovereignGoldBright, firePulse * alpha)
                     }
-                    drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.25f, center = c)
+                    drawCircle(color = inkColor, radius = r * 0.29f, center = c)
+                    drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.24f, center = c)
                 }
 
                 2 -> {
                     // Lv.2 Reinforced Howitzer: Riveted turret + thicker brass-banded heavy barrel
                     drawCircle(color = Color(0xFF334155).copy(alpha = alpha), radius = r * 0.78f, center = c)
                     drawCircle(
-                        color = Color(0xFF94A3B8).copy(alpha = 0.8f * alpha),
+                        color = Color(0xFF94A3B8).copy(alpha = 0.85f * alpha),
                         radius = r * 0.76f,
                         center = c,
                         style = Stroke(width = (r * 0.10f).coerceAtLeast(1.5f))
                     )
                     val barrelEnd = c + Offset(dx * r * 1.08f, dy * r * 1.08f)
-                    drawLine(
-                        color = Color(0xFF0F172A).copy(alpha = alpha),
-                        start = c - Offset(dx * r * 0.30f, dy * r * 0.30f),
-                        end = barrelEnd,
-                        strokeWidth = r * 0.66f,
-                        cap = StrokeCap.Round
-                    )
-                    // Two gleaming brass reinforcement bands across the barrel
+                    drawLine(inkColor, c - Offset(dx * r * 0.32f, dy * r * 0.32f), barrelEnd, strokeWidth = r * 0.76f, cap = StrokeCap.Round)
+                    drawLine(Color(0xFF1E293B).copy(alpha = alpha), c - Offset(dx * r * 0.30f, dy * r * 0.30f), barrelEnd, strokeWidth = r * 0.64f, cap = StrokeCap.Round)
+                    drawLine(Color(0xFF64748B).copy(alpha = alpha), c + Offset(dx * r * 0.05f, dy * r * 0.05f), c + Offset(dx * r * 0.90f, dy * r * 0.90f), strokeWidth = r * 0.18f, cap = StrokeCap.Round)
                     for (tPos in listOf(0.45f, 0.82f)) {
                         val bandCenter = c + Offset(dx * r * tPos, dy * r * tPos)
                         drawLine(
@@ -1353,88 +2723,65 @@ private fun DrawScope.drawTowerBody(
                             cap = StrokeCap.Round
                         )
                     }
-                    if (firePulse > 0.15f) {
-                        drawCircle(
-                            color = SovereignGoldBright.copy(alpha = firePulse * 0.9f * alpha),
-                            radius = r * 0.34f,
-                            center = barrelEnd
-                        )
+                    if (firePulse > 0.10f) {
+                        drawMuzzleSpark(barrelEnd, r * 0.56f, SovereignGoldBright, firePulse * alpha)
                     }
-                    drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.30f, center = c)
+                    drawCircle(color = inkColor, radius = r * 0.34f, center = c)
+                    drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.29f, center = c)
                     drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.14f, center = c)
                 }
 
                 3 -> {
                     // Lv.3 Twin Siege Battery: Armored bunker + TWIN side-by-side heavy cannons + gilded blast shield
                     drawRegularPolygon(c, r * 0.80f, 8, pixelAimAngle, Color(0xFF1E293B).copy(alpha = alpha))
+                    drawRegularPolygon(c, r * 0.80f, 8, pixelAimAngle, inkColor, strokeWidth = outlineStroke * 0.8f)
                     for (sideSign in listOf(-1f, 1f)) {
                         val offset = Offset(px * r * 0.32f * sideSign, py * r * 0.32f * sideSign)
                         val start = c + offset - Offset(dx * r * 0.26f, dy * r * 0.26f)
                         val end = c + offset + Offset(dx * r * 1.08f, dy * r * 1.08f)
+                        drawLine(inkColor, start, end, strokeWidth = r * 0.50f, cap = StrokeCap.Round)
+                        drawLine(Color(0xFF1E293B).copy(alpha = alpha), start, end, strokeWidth = r * 0.39f, cap = StrokeCap.Round)
                         drawLine(
-                            color = Color(0xFF090D16).copy(alpha = alpha),
-                            start = start,
-                            end = end,
-                            strokeWidth = r * 0.42f,
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
-                            color = Color(0xFF64748B).copy(alpha = alpha),
+                            color = Color(0xFF94A3B8).copy(alpha = alpha),
                             start = c + offset + Offset(dx * r * 0.10f, dy * r * 0.10f),
                             end = c + offset + Offset(dx * r * 0.92f, dy * r * 0.92f),
-                            strokeWidth = r * 0.13f,
+                            strokeWidth = r * 0.12f,
                             cap = StrokeCap.Round
                         )
-                        if (firePulse > 0.15f) {
-                            drawCircle(
-                                color = SovereignGoldBright.copy(alpha = firePulse * 0.9f * alpha),
-                                radius = r * 0.26f,
-                                center = end
-                            )
+                        if (firePulse > 0.10f) {
+                            drawMuzzleSpark(end, r * 0.44f, SovereignGoldBright, firePulse * alpha)
                         }
                     }
-                    // Gilded armored blast shield across turret front
                     val shield = c + Offset(dx * r * 0.34f, dy * r * 0.34f)
-                    drawLine(
-                        color = SovereignGold.copy(alpha = alpha),
-                        start = shield - Offset(px * r * 0.64f, py * r * 0.64f),
-                        end = shield + Offset(px * r * 0.64f, py * r * 0.64f),
-                        strokeWidth = (r * 0.18f).coerceAtLeast(2.4f),
-                        cap = StrokeCap.Round
-                    )
-                    drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.32f, center = c)
-                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.16f, center = c)
+                    drawLine(inkColor, shield - Offset(px * r * 0.66f, py * r * 0.66f), shield + Offset(px * r * 0.66f, py * r * 0.66f), strokeWidth = (r * 0.26f).coerceAtLeast(3.4f), cap = StrokeCap.Round)
+                    drawLine(SovereignGold.copy(alpha = alpha), shield - Offset(px * r * 0.64f, py * r * 0.64f), shield + Offset(px * r * 0.64f, py * r * 0.64f), strokeWidth = (r * 0.17f).coerceAtLeast(2.3f), cap = StrokeCap.Round)
+                    drawCircle(color = inkColor, radius = r * 0.35f, center = c)
+                    drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.30f, center = c)
+                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.15f, center = c)
                 }
 
                 else -> {
                     // Lv.4 Dragonfire Citadel: Gilded fortress, massive triple-banded mega-cannon + twin molten exhaust vents
                     drawRegularPolygon(c, r * 0.84f, 8, pixelAimAngle, Color(0xFF1F2937).copy(alpha = alpha))
-                    // Twin rear-flanking molten furnace exhaust vents
+                    drawRegularPolygon(c, r * 0.84f, 8, pixelAimAngle, inkColor, strokeWidth = outlineStroke * 0.85f)
                     for (sideSign in listOf(-1f, 1f)) {
                         val vent = c - Offset(dx * r * 0.24f, dy * r * 0.24f) +
                             Offset(px * r * 0.60f * sideSign, py * r * 0.60f * sideSign)
-                        drawCircle(color = SovereignGold.copy(alpha = alpha), radius = r * 0.26f, center = vent)
-                        drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.17f, center = vent)
+                        drawCircle(color = inkColor, radius = r * 0.29f, center = vent)
+                        drawCircle(color = SovereignGold.copy(alpha = alpha), radius = r * 0.25f, center = vent)
+                        drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.16f, center = vent)
                         drawCircle(color = Color(0xFFFEF08A).copy(alpha = alpha), radius = r * 0.08f, center = vent)
                     }
-                    // Massive central dragonfire siege barrel
                     val barrelEnd = c + Offset(dx * r * 1.24f, dy * r * 1.24f)
+                    drawLine(inkColor, c - Offset(dx * r * 0.36f, dy * r * 0.36f), barrelEnd, strokeWidth = r * 0.88f, cap = StrokeCap.Round)
+                    drawLine(Color(0xFF111827).copy(alpha = alpha), c - Offset(dx * r * 0.34f, dy * r * 0.34f), barrelEnd, strokeWidth = r * 0.76f, cap = StrokeCap.Round)
                     drawLine(
-                        color = Color(0xFF090D16).copy(alpha = alpha),
-                        start = c - Offset(dx * r * 0.34f, dy * r * 0.34f),
-                        end = barrelEnd,
-                        strokeWidth = r * 0.78f,
-                        cap = StrokeCap.Round
-                    )
-                    // Glowing molten core channel down the barrel
-                    drawLine(
-                        color = BombardEmber.copy(alpha = 0.85f * alpha),
+                        color = BombardEmber.copy(alpha = 0.88f * alpha),
                         start = c,
                         end = c + Offset(dx * r * 1.10f, dy * r * 1.10f),
                         strokeWidth = r * 0.20f,
                         cap = StrokeCap.Round
                     )
-                    // Triple gilded dragon-bands along barrel
                     for (tPos in listOf(0.32f, 0.66f, 0.98f)) {
                         val band = c + Offset(dx * r * tPos, dy * r * tPos)
                         drawLine(
@@ -1445,16 +2792,18 @@ private fun DrawScope.drawTowerBody(
                             cap = StrokeCap.Round
                         )
                     }
-                    // Blazing muzzle ember
                     drawCircle(
                         color = SovereignGoldBright.copy(alpha = (0.55f + firePulse * 0.45f) * alpha),
-                        radius = r * (0.24f + firePulse * 0.20f),
+                        radius = r * (0.24f + firePulse * 0.22f),
                         center = barrelEnd
                     )
-                    // Blazing dragonfire furnace heart
-                    drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.36f, center = c)
-                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.22f, center = c)
-                    drawCircle(color = Color.White.copy(alpha = 0.9f * alpha), radius = r * 0.10f, center = c)
+                    if (firePulse > 0.08f) {
+                        drawMuzzleSpark(barrelEnd, r * 0.68f, SovereignGoldBright, firePulse * alpha)
+                    }
+                    drawCircle(color = inkColor, radius = r * 0.40f, center = c)
+                    drawCircle(color = BombardEmber.copy(alpha = alpha), radius = r * 0.35f, center = c)
+                    drawCircle(color = SovereignGoldBright.copy(alpha = alpha), radius = r * 0.21f, center = c)
+                    drawCircle(color = Color.White.copy(alpha = 0.92f * alpha), radius = r * 0.10f, center = c)
                 }
             }
         }
@@ -1480,7 +2829,6 @@ private fun DrawScope.drawTowerBody(
             )
         }
         if (tier >= TowerType.MAX_LEVEL) {
-            // Radiant sovereign crown diamond perched at top of max-tier towers
             val crownPos = Offset(c.x, c.y - r * 1.24f)
             drawRegularPolygon(crownPos, pipRadius * 1.85f, 4, 0f, Color(0xFF141824).copy(alpha = alpha))
             drawRegularPolygon(crownPos, pipRadius * 1.35f, 4, 0f, SovereignGoldBright.copy(alpha = alpha))
@@ -1488,37 +2836,89 @@ private fun DrawScope.drawTowerBody(
     }
 }
 
+private fun DrawScope.drawMuzzleSpark(
+    origin: Offset,
+    sparkRadius: Float,
+    color: Color,
+    intensity: Float
+) {
+    val clamped = intensity.coerceIn(0f, 1f)
+    drawCircle(
+        color = color.copy(alpha = clamped * 0.45f),
+        radius = sparkRadius,
+        center = origin
+    )
+    drawCircle(
+        color = Color.White.copy(alpha = clamped * 0.92f),
+        radius = sparkRadius * 0.42f,
+        center = origin
+    )
+    for (k in 0 until 4) {
+        val a = (k * PI / 2.0 + PI / 4.0).toFloat()
+        val end = origin + Offset(cos(a) * sparkRadius * 1.15f, sin(a) * sparkRadius * 1.15f)
+        drawLine(
+            color = Color(0xFFFFFBEB).copy(alpha = clamped * 0.92f),
+            start = origin,
+            end = end,
+            strokeWidth = (sparkRadius * 0.16f).coerceAtLeast(1.4f),
+            cap = StrokeCap.Round
+        )
+    }
+}
+
 private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pulsePhase: Float) {
     val base = toPx(troop.position)
     val unit = min(size.width, size.height)
-    val bobY = sin(troop.walkPhase) * unit * 0.009f
+    val bobAmp = when (troop.type) {
+        TroopType.SIEGE_RAM -> 0.003f
+        TroopType.RUNE_GOLEM -> 0.006f
+        else -> 0.009f
+    }
+    val bobY = sin(troop.walkPhase) * unit * bobAmp
     val c = Offset(base.x, base.y + bobY)
     val r = unit * troop.type.visualRadius * 1.72f
+
+    // Aspect-corrected travel facing angle along ArenaMapLayout S-curve
+    val dir = ArenaMapLayout.sampleDirection(troop.progress)
+    val facingRad = atan2(dir.y * size.height, dir.x * size.width)
+    val facingDeg = Math.toDegrees(facingRad.toDouble()).toFloat()
 
     // Team vanguard colors for summoned attackers:
     // Rival-sent summons on player board -> CrimsonBanner; Player-sent summons on rival board -> RoyalAzure
     val teamColor = if (isOnPlayerBoard) CrimsonBanner else RoyalAzure
     val teamGlow = if (isOnPlayerBoard) CrimsonGlow else RoyalAzureGlow
-    val trimColor = if (troop.isNeutralWave) StandardWaveTrim else teamColor
 
-    // 1. Ground contact shadow
-    drawOval(
-        color = Color(0x55000000),
-        topLeft = Offset(base.x - r * 0.9f, base.y + r * 0.45f),
-        size = Size(r * 1.8f, r * 0.7f)
-    )
+    // 1. Ground contact shadow oriented with elongated units
+    withTransform({
+        translate(left = base.x, top = base.y + r * 0.42f)
+        rotate(degrees = facingDeg, pivot = Offset.Zero)
+    }) {
+        val shadowW = when (troop.type) {
+            TroopType.SIEGE_RAM, TroopType.WOLF_RIDER -> r * 2.25f
+            else -> r * 1.85f
+        }
+        val shadowH = when (troop.type) {
+            TroopType.SIEGE_RAM -> r * 1.18f
+            else -> r * 0.78f
+        }
+        drawOval(
+            color = Color(0x5A000000),
+            topLeft = Offset(-shadowW * 0.5f, -shadowH * 0.35f),
+            size = Size(shadowW, shadowH)
+        )
+    }
 
     // 2. Origin identity aura: distinct warm amber/gold standard-wave ring vs. vibrant team vanguard halo
     if (troop.isNeutralWave) {
         drawCircle(
             color = Color(0x880B0F1A),
-            radius = r * 1.24f,
+            radius = r * 1.26f,
             center = c,
             style = Stroke(width = 4.0f)
         )
         drawCircle(
             color = StandardWaveAmber.copy(alpha = 0.92f),
-            radius = r * 1.24f,
+            radius = r * 1.26f,
             center = c,
             style = Stroke(width = 2.2f)
         )
@@ -1530,94 +2930,35 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
         )
         drawCircle(
             color = Color(0x990B0F1A),
-            radius = r * 1.28f,
+            radius = r * 1.30f,
             center = c,
             style = Stroke(width = 4.5f)
         )
         drawCircle(
             color = teamColor,
-            radius = r * 1.28f,
+            radius = r * 1.30f,
             center = c,
             style = Stroke(width = 2.8f)
         )
     }
 
-    val bodyColor = when {
-        troop.hitFlashTimer > 0.25f -> Color.White
-        troop.isSlowed -> Color(0xFF7DD3FC)
-        else -> when (troop.type) {
-            TroopType.GOBLIN_RAIDER -> Color(0xFF4ADE80)
-            TroopType.IRON_FOOTMAN -> Color(0xFFCBD5E1)
-            TroopType.WOLF_RIDER -> Color(0xFF94A3B8)
-            TroopType.RUNE_GOLEM -> Color(0xFF6B7280)
-            TroopType.SIEGE_RAM -> Color(0xFF92400E)
-        }
-    }
-
-    // 3. Unit silhouette
-    when (troop.type) {
-        TroopType.SIEGE_RAM -> {
-            // Armored wheeled battering ram
-            drawRoundRect(
-                color = trimColor,
-                topLeft = Offset(c.x - r * 1.15f, c.y - r * 0.8f),
-                size = Size(r * 2.3f, r * 1.55f),
-                cornerRadius = CornerRadius(6f, 6f)
-            )
-            drawRoundRect(
-                color = bodyColor,
-                topLeft = Offset(c.x - r * 0.92f, c.y - r * 0.58f),
-                size = Size(r * 1.84f, r * 1.12f),
-                cornerRadius = CornerRadius(4f, 4f)
-            )
-            drawCircle(
-                color = Color(0xFFE2E8F0),
-                radius = r * 0.30f,
-                center = Offset(c.x + r * 0.58f, c.y)
-            )
-        }
-
-        TroopType.RUNE_GOLEM -> {
-            // Broad basalt colossus with violet-cyan rune core (distinct from standard-wave amber ring)
-            drawCircle(color = trimColor, radius = r * 1.06f, center = c)
-            drawCircle(color = bodyColor, radius = r * 0.86f, center = c)
-            drawCircle(color = ArcaneViolet, radius = r * 0.42f, center = c)
-            drawCircle(color = Color(0xFFE9D5FF), radius = r * 0.22f, center = c)
-        }
-
-        TroopType.WOLF_RIDER -> {
-            // Sleek chevron cavalry silhouette
-            val wolf = Path().apply {
-                moveTo(c.x + r * 1.1f, c.y)
-                lineTo(c.x - r * 0.85f, c.y - r * 0.85f)
-                lineTo(c.x - r * 0.45f, c.y)
-                lineTo(c.x - r * 0.85f, c.y + r * 0.85f)
-                close()
-            }
-            drawPath(wolf, color = trimColor)
-            drawCircle(color = bodyColor, radius = r * 0.46f, center = c)
-        }
-
-        TroopType.GOBLIN_RAIDER -> {
-            drawCircle(color = trimColor, radius = r * 1.06f, center = c)
-            drawCircle(color = bodyColor, radius = r * 0.78f, center = c)
-        }
-
-        TroopType.IRON_FOOTMAN -> {
-            drawCircle(color = trimColor, radius = r * 1.06f, center = c)
-            drawCircle(color = bodyColor, radius = r * 0.78f, center = c)
-            // Steel buckler highlight
-            drawCircle(
-                color = Color(0xFF475569),
-                radius = r * 0.35f,
-                center = Offset(c.x + r * 0.25f, c.y + r * 0.1f)
-            )
-        }
-    }
+    // 3. Detailed directional animated miniature troop model (shared 1:1 with TroopVisualPreview!)
+    drawTroopModel(
+        center = c,
+        radius = r,
+        type = troop.type,
+        facingDegrees = facingDeg,
+        walkPhase = troop.walkPhase,
+        factionColor = teamColor,
+        factionGlow = teamGlow,
+        isNeutralWave = troop.isNeutralWave,
+        isSlowed = troop.isSlowed,
+        hitFlash = troop.hitFlashTimer
+    )
 
     // 4. Enhanced chilled/slowed frost crystal ring & orbiting ice-shard shimmer
     if (troop.isSlowed) {
-        val frostRadius = r * 1.40f
+        val frostRadius = r * 1.42f
         drawCircle(
             color = FrostCyan.copy(alpha = 0.20f + 0.08f * pulsePhase),
             radius = frostRadius * 1.08f,
@@ -1651,7 +2992,7 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
     }
 
     // 5. Overhead origin badge: diamond crest (standard round wave) vs. forward chevron banner (summoned attacker)
-    val badgeY = c.y - r * 1.44f
+    val badgeY = c.y - r * 1.48f
     if (troop.isNeutralWave) {
         val dh = (r * 0.34f).coerceAtLeast(3.5f)
         val dw = dh * 0.92f
@@ -1712,6 +3053,657 @@ private fun DrawScope.drawTroop(troop: TroopEntity, isOnPlayerBoard: Boolean, pu
             size = Size(barW * hpFrac, barH),
             cornerRadius = CornerRadius(3f, 3f)
         )
+    }
+}
+
+private fun applyTroopTint(base: Color, hitFlash: Boolean, isSlowed: Boolean): Color = when {
+    hitFlash -> lerp(base, Color.White, 0.76f)
+    isSlowed -> lerp(base, Color(0xFF7DD3FC), 0.36f)
+    else -> base
+}
+
+/**
+ * Shared directional miniature renderer used by both the live battlefield [drawTroop]
+ * and the UI card preview [TroopVisualPreview]. Local +X is forward along travel direction.
+ */
+private fun DrawScope.drawTroopModel(
+    center: Offset,
+    radius: Float,
+    type: TroopType,
+    facingDegrees: Float,
+    walkPhase: Float,
+    factionColor: Color,
+    factionGlow: Color,
+    isNeutralWave: Boolean,
+    isSlowed: Boolean,
+    hitFlash: Float
+) {
+    val r = radius
+    val flash = hitFlash > 0.25f
+    val outline = (r * 0.11f).coerceAtLeast(1.3f)
+    val accent = applyTroopTint(if (isNeutralWave) StandardWaveAmber else factionColor, flash, isSlowed)
+    val accentHi = applyTroopTint(if (isNeutralWave) SovereignGoldBright else factionGlow, flash, isSlowed)
+    val stride = sin(walkPhase)
+
+    withTransform({
+        translate(left = center.x, top = center.y)
+        rotate(degrees = facingDegrees, pivot = Offset.Zero)
+    }) {
+        when (type) {
+            TroopType.GOBLIN_RAIDER -> {
+                val skin = applyTroopTint(Color(0xFF4ADE80), flash, isSlowed)
+                val skinDark = applyTroopTint(Color(0xFF16A34A), flash, isSlowed)
+                val leather = applyTroopTint(Color(0xFF92400E), flash, isSlowed)
+                val leatherDark = applyTroopTint(Color(0xFF5C2808), flash, isSlowed)
+                val steel = applyTroopTint(Color(0xFFE2E8F0), flash, isSlowed)
+                val bootColor = applyTroopTint(Color(0xFF3F2312), flash, isSlowed)
+
+                // 1. Darting goblin feet animated by walkPhase
+                val leftFoot = Offset(-r * 0.24f + stride * r * 0.34f, -r * 0.42f)
+                val rightFoot = Offset(-r * 0.24f - stride * r * 0.34f, r * 0.42f)
+                drawOval(color = ModelInk, topLeft = leftFoot - Offset(r * 0.26f, r * 0.17f), size = Size(r * 0.52f, r * 0.34f))
+                drawOval(color = bootColor, topLeft = leftFoot - Offset(r * 0.20f, r * 0.12f), size = Size(r * 0.40f, r * 0.24f))
+                drawOval(color = ModelInk, topLeft = rightFoot - Offset(r * 0.26f, r * 0.17f), size = Size(r * 0.52f, r * 0.34f))
+                drawOval(color = bootColor, topLeft = rightFoot - Offset(r * 0.20f, r * 0.12f), size = Size(r * 0.40f, r * 0.24f))
+
+                // 2. Fluttering faction scarf tails trailing behind (-X)
+                val scarfSway = sin(walkPhase * 1.4f) * r * 0.16f
+                val scarf = Path().apply {
+                    moveTo(-r * 0.24f, -r * 0.24f)
+                    lineTo(-r * 1.05f, -r * 0.34f + scarfSway)
+                    lineTo(-r * 0.80f, r * 0.02f + scarfSway * 0.7f)
+                    lineTo(-r * 0.98f, r * 0.32f + scarfSway)
+                    lineTo(-r * 0.24f, r * 0.22f)
+                    close()
+                }
+                drawPath(scarf, color = accent)
+                drawPath(scarf, color = ModelInk, style = Stroke(width = outline * 0.85f, join = StrokeJoin.Round))
+
+                // 3. Swinging curved steel dagger (front-left weapon arm)
+                val swing = stride * r * 0.24f
+                val armStart = Offset(r * 0.05f, -r * 0.48f)
+                val hiltPos = Offset(r * 0.46f + swing, -r * 0.62f)
+                drawLine(ModelInk, armStart, hiltPos, strokeWidth = r * 0.28f, cap = StrokeCap.Round)
+                drawLine(skinDark, armStart, hiltPos, strokeWidth = r * 0.18f, cap = StrokeCap.Round)
+                val dagger = Path().apply {
+                    moveTo(hiltPos.x, hiltPos.y - r * 0.06f)
+                    lineTo(hiltPos.x + r * 0.66f, hiltPos.y - r * 0.14f)
+                    lineTo(hiltPos.x + r * 0.48f, hiltPos.y + r * 0.16f)
+                    lineTo(hiltPos.x, hiltPos.y + r * 0.08f)
+                    close()
+                }
+                drawPath(dagger, color = steel)
+                drawPath(dagger, color = ModelInk, style = Stroke(width = outline * 0.8f, join = StrokeJoin.Round))
+                drawCircle(color = SovereignGold, radius = r * 0.12f, center = hiltPos)
+
+                // 4. Round wooden buckler on off-hand (front-right flank)
+                val bucklerPos = Offset(r * 0.34f - swing * 0.45f, r * 0.58f)
+                drawCircle(color = ModelInk, radius = r * 0.40f, center = bucklerPos)
+                drawCircle(color = leather, radius = r * 0.33f, center = bucklerPos)
+                drawCircle(color = accent, radius = r * 0.33f, center = bucklerPos, style = Stroke(width = outline * 0.9f))
+                drawCircle(color = steel, radius = r * 0.12f, center = bucklerPos)
+
+                // 5. Hunched leather tunic torso
+                drawOval(
+                    color = leatherDark,
+                    topLeft = Offset(-r * 0.56f, -r * 0.56f),
+                    size = Size(r * 1.00f, r * 1.12f)
+                )
+                drawOval(
+                    color = leather,
+                    topLeft = Offset(-r * 0.48f, -r * 0.46f),
+                    size = Size(r * 0.84f, r * 0.92f)
+                )
+                drawOval(
+                    color = ModelInk,
+                    topLeft = Offset(-r * 0.56f, -r * 0.56f),
+                    size = Size(r * 1.00f, r * 1.12f),
+                    style = Stroke(width = outline)
+                )
+                // Faction scarf collar
+                drawArc(
+                    color = accentHi,
+                    startAngle = 115f,
+                    sweepAngle = 130f,
+                    useCenter = false,
+                    topLeft = Offset(-r * 0.44f, -r * 0.44f),
+                    size = Size(r * 0.88f, r * 0.88f),
+                    style = Stroke(width = r * 0.18f, cap = StrokeCap.Round)
+                )
+
+                // 6. Long pointed goblin ears sticking out on both flanks
+                for (earSign in listOf(-1f, 1f)) {
+                    val ear = Path().apply {
+                        moveTo(r * 0.18f, earSign * r * 0.30f)
+                        lineTo(-r * 0.18f, earSign * r * 0.96f)
+                        lineTo(-r * 0.08f, earSign * r * 0.24f)
+                        close()
+                    }
+                    drawPath(ear, color = skinDark)
+                    drawPath(ear, color = ModelInk, style = Stroke(width = outline * 0.85f, join = StrokeJoin.Round))
+                }
+
+                // 7. Hunched goblin head + mischievous glowing amber eyes
+                val headCenter = Offset(r * 0.24f, 0f)
+                drawCircle(color = ModelInk, radius = r * 0.48f, center = headCenter)
+                drawCircle(color = skin, radius = r * 0.40f, center = headCenter)
+                drawCircle(color = Color(0xFF86EFAC).copy(alpha = 0.55f), radius = r * 0.20f, center = headCenter - Offset(r * 0.08f, r * 0.08f))
+                // Glowing amber eyes looking forward (+X)
+                val eyeColor = if (flash) Color.White else Color(0xFFFBBF24)
+                val eyeCore = Color(0xFFFEF08A)
+                for (eyeSign in listOf(-1f, 1f)) {
+                    val eyePos = Offset(headCenter.x + r * 0.20f, eyeSign * r * 0.16f)
+                    drawCircle(color = ModelInk, radius = r * 0.12f, center = eyePos)
+                    drawCircle(color = eyeColor, radius = r * 0.085f, center = eyePos)
+                    drawCircle(color = eyeCore, radius = r * 0.04f, center = eyePos)
+                }
+            }
+
+            TroopType.IRON_FOOTMAN -> {
+                val steelLight = applyTroopTint(Color(0xFFE2E8F0), flash, isSlowed)
+                val steelMid = applyTroopTint(Color(0xFF94A3B8), flash, isSlowed)
+                val steelDark = applyTroopTint(Color(0xFF475569), flash, isSlowed)
+                val gold = applyTroopTint(SovereignGold, flash, isSlowed)
+                val goldBright = applyTroopTint(SovereignGoldBright, flash, isSlowed)
+
+                // 1. Marching armored greave boots
+                val leftBoot = Offset(-r * 0.18f + stride * r * 0.28f, -r * 0.36f)
+                val rightBoot = Offset(-r * 0.18f - stride * r * 0.28f, r * 0.36f)
+                drawRoundRect(ModelInk, leftBoot - Offset(r * 0.24f, r * 0.15f), Size(r * 0.48f, r * 0.30f), CornerRadius(3f, 3f))
+                drawRoundRect(steelDark, leftBoot - Offset(r * 0.18f, r * 0.10f), Size(r * 0.36f, r * 0.20f), CornerRadius(2f, 2f))
+                drawRoundRect(ModelInk, rightBoot - Offset(r * 0.24f, r * 0.15f), Size(r * 0.48f, r * 0.30f), CornerRadius(3f, 3f))
+                drawRoundRect(steelDark, rightBoot - Offset(r * 0.18f, r * 0.10f), Size(r * 0.36f, r * 0.20f), CornerRadius(2f, 2f))
+
+                // 2. Short faction surcoat / cloak hem behind armor
+                val cape = Path().apply {
+                    moveTo(-r * 0.22f, -r * 0.46f)
+                    lineTo(-r * 0.86f, -r * 0.36f)
+                    lineTo(-r * 0.78f, r * 0.36f)
+                    lineTo(-r * 0.22f, r * 0.46f)
+                    close()
+                }
+                drawPath(cape, color = accent)
+                drawPath(cape, color = ModelInk, style = Stroke(width = outline * 0.85f, join = StrokeJoin.Round))
+
+                // 3. Thrusting steel broadsword (front-left arm)
+                val thrust = stride * r * 0.22f
+                val swordBase = Offset(r * 0.28f + thrust, -r * 0.56f)
+                val swordTip = Offset(r * 1.18f + thrust, -r * 0.56f)
+                val bladePath = Path().apply {
+                    moveTo(swordBase.x, swordBase.y - r * 0.11f)
+                    lineTo(swordTip.x - r * 0.20f, swordTip.y - r * 0.09f)
+                    lineTo(swordTip.x, swordTip.y)
+                    lineTo(swordTip.x - r * 0.20f, swordTip.y + r * 0.09f)
+                    lineTo(swordBase.x, swordBase.y + r * 0.11f)
+                    close()
+                }
+                drawPath(bladePath, color = ModelInk, style = Stroke(width = outline * 1.5f, join = StrokeJoin.Round))
+                drawPath(bladePath, color = steelLight)
+                drawLine(Color.White.copy(alpha = 0.85f), swordBase + Offset(r * 0.08f, 0f), swordTip - Offset(r * 0.12f, 0f), strokeWidth = (r * 0.07f).coerceAtLeast(1.0f))
+                // Gold crossguard & pommel
+                drawLine(ModelInk, Offset(swordBase.x, swordBase.y - r * 0.26f), Offset(swordBase.x, swordBase.y + r * 0.26f), strokeWidth = r * 0.20f, cap = StrokeCap.Round)
+                drawLine(gold, Offset(swordBase.x, swordBase.y - r * 0.24f), Offset(swordBase.x, swordBase.y + r * 0.24f), strokeWidth = r * 0.12f, cap = StrokeCap.Round)
+
+                // 4. Gleaming steel breastplate & twin armored pauldrons
+                drawOval(
+                    color = steelMid,
+                    topLeft = Offset(-r * 0.44f, -r * 0.62f),
+                    size = Size(r * 0.90f, r * 1.24f)
+                )
+                drawOval(
+                    color = ModelInk,
+                    topLeft = Offset(-r * 0.44f, -r * 0.62f),
+                    size = Size(r * 0.90f, r * 1.24f),
+                    style = Stroke(width = outline)
+                )
+                for (sideSign in listOf(-1f, 1f)) {
+                    val pauldronCenter = Offset(-r * 0.04f, sideSign * r * 0.56f)
+                    drawCircle(color = ModelInk, radius = r * 0.34f, center = pauldronCenter)
+                    drawCircle(color = steelLight, radius = r * 0.26f, center = pauldronCenter)
+                    drawCircle(color = accent, radius = r * 0.12f, center = pauldronCenter)
+                }
+
+                // 5. Large heraldic kite/heater shield held defensively forward (+Y / +X)
+                val shieldShift = -stride * r * 0.10f
+                val shield = Path().apply {
+                    moveTo(r * 0.46f + shieldShift, r * 0.04f)
+                    lineTo(r * 0.98f + shieldShift, r * 0.20f)
+                    lineTo(r * 1.06f + shieldShift, r * 0.52f)
+                    lineTo(r * 0.72f + shieldShift, r * 0.84f)
+                    lineTo(r * 0.26f + shieldShift, r * 0.72f)
+                    lineTo(r * 0.32f + shieldShift, r * 0.26f)
+                    close()
+                }
+                drawPath(shield, color = accent)
+                drawPath(shield, color = gold, style = Stroke(width = (r * 0.16f).coerceAtLeast(1.8f), join = StrokeJoin.Round))
+                drawPath(shield, color = ModelInk, style = Stroke(width = outline * 0.75f, join = StrokeJoin.Round))
+                // Golden heraldic emblem cross in center of shield
+                val shC = Offset(r * 0.66f + shieldShift, r * 0.48f)
+                drawLine(goldBright, shC - Offset(r * 0.16f, 0f), shC + Offset(r * 0.16f, 0f), strokeWidth = (r * 0.10f).coerceAtLeast(1.3f), cap = StrokeCap.Round)
+                drawLine(goldBright, shC - Offset(0f, r * 0.16f), shC + Offset(0f, r * 0.16f), strokeWidth = (r * 0.10f).coerceAtLeast(1.3f), cap = StrokeCap.Round)
+
+                // 6. Crested iron knight helm with visor & flowing faction plume
+                val helmCenter = Offset(r * 0.10f, 0f)
+                drawCircle(color = ModelInk, radius = r * 0.46f, center = helmCenter)
+                drawCircle(color = steelLight, radius = r * 0.38f, center = helmCenter)
+                // Dark visor slit along front of helm
+                drawArc(
+                    color = Color(0xFF0F172A),
+                    startAngle = -38f,
+                    sweepAngle = 76f,
+                    useCenter = false,
+                    topLeft = Offset(helmCenter.x - r * 0.28f, helmCenter.y - r * 0.28f),
+                    size = Size(r * 0.56f, r * 0.56f),
+                    style = Stroke(width = (r * 0.11f).coerceAtLeast(1.5f), cap = StrokeCap.Round)
+                )
+                // Sweeping faction crest plume
+                val plumeSway = sin(walkPhase * 1.2f) * r * 0.10f
+                val plume = Path().apply {
+                    moveTo(helmCenter.x + r * 0.18f, 0f)
+                    lineTo(helmCenter.x - r * 0.22f, -r * 0.15f)
+                    lineTo(helmCenter.x - r * 0.72f, plumeSway)
+                    lineTo(helmCenter.x - r * 0.22f, r * 0.15f)
+                    close()
+                }
+                drawPath(plume, color = accent)
+                drawPath(plume, color = ModelInk, style = Stroke(width = outline * 0.7f, join = StrokeJoin.Round))
+                drawLine(accentHi, Offset(helmCenter.x + r * 0.08f, 0f), Offset(helmCenter.x - r * 0.46f, plumeSway * 0.7f), strokeWidth = (r * 0.08f).coerceAtLeast(1.1f), cap = StrokeCap.Round)
+            }
+
+            TroopType.WOLF_RIDER -> {
+                val furDark = applyTroopTint(Color(0xFF334155), flash, isSlowed)
+                val furMid = applyTroopTint(Color(0xFF64748B), flash, isSlowed)
+                val furLight = applyTroopTint(Color(0xFFCBD5E1), flash, isSlowed)
+                val armor = applyTroopTint(Color(0xFFE2E8F0), flash, isSlowed)
+
+                // 1. Wagging bushy wolf tail at stern (-X)
+                val tailWag = sin(walkPhase * 1.5f) * r * 0.26f
+                val tail = Path().apply {
+                    moveTo(-r * 0.72f, -r * 0.14f)
+                    lineTo(-r * 1.26f, tailWag)
+                    lineTo(-r * 0.72f, r * 0.16f)
+                    close()
+                }
+                drawPath(tail, color = furMid)
+                drawPath(tail, color = ModelInk, style = Stroke(width = outline * 0.8f, join = StrokeJoin.Round))
+                drawCircle(color = furLight, radius = r * 0.11f, center = Offset(-r * 1.12f, tailWag * 0.85f))
+
+                // 2. Bounding lupine front & rear paws (galloping animation!)
+                val frontGallop = sin(walkPhase) * r * 0.30f
+                val rearGallop = sin(walkPhase + 2.4f) * r * 0.28f
+                val paws = listOf(
+                    Offset(r * 0.56f + frontGallop, -r * 0.46f),
+                    Offset(r * 0.52f + frontGallop * 0.85f, r * 0.46f),
+                    Offset(-r * 0.56f + rearGallop, -r * 0.46f),
+                    Offset(-r * 0.52f + rearGallop * 0.85f, r * 0.46f)
+                )
+                paws.forEach { paw ->
+                    drawOval(color = ModelInk, topLeft = paw - Offset(r * 0.26f, r * 0.14f), size = Size(r * 0.52f, r * 0.28f))
+                    drawOval(color = furDark, topLeft = paw - Offset(r * 0.20f, r * 0.10f), size = Size(r * 0.40f, r * 0.20f))
+                }
+
+                // 3. Sleek furred lupine torso + shaggy neck mane/ruff
+                val body = Path().apply {
+                    moveTo(r * 0.74f, 0f)
+                    lineTo(r * 0.42f, -r * 0.44f)
+                    lineTo(-r * 0.42f, -r * 0.42f)
+                    lineTo(-r * 0.82f, -r * 0.20f)
+                    lineTo(-r * 0.82f, r * 0.20f)
+                    lineTo(-r * 0.42f, r * 0.42f)
+                    lineTo(r * 0.42f, r * 0.44f)
+                    close()
+                }
+                drawPath(body, color = furMid)
+                drawPath(body, color = ModelInk, style = Stroke(width = outline, join = StrokeJoin.Round))
+                // Shaggy neck ruff / mane spikes behind head
+                val mane = Path().apply {
+                    moveTo(r * 0.72f, 0f)
+                    lineTo(r * 0.48f, -r * 0.52f)
+                    lineTo(r * 0.30f, -r * 0.34f)
+                    lineTo(r * 0.18f, -r * 0.48f)
+                    lineTo(r * 0.12f, 0f)
+                    lineTo(r * 0.18f, r * 0.48f)
+                    lineTo(r * 0.30f, r * 0.34f)
+                    lineTo(r * 0.48f, r * 0.52f)
+                    close()
+                }
+                drawPath(mane, color = furLight)
+                drawPath(mane, color = ModelInk, style = Stroke(width = outline * 0.75f, join = StrokeJoin.Round))
+
+                // 4. Pointed wolf snout, swept ears & fierce glowing eyes
+                val wolfHead = Path().apply {
+                    moveTo(r * 1.18f, 0f)
+                    lineTo(r * 0.78f, -r * 0.26f)
+                    lineTo(r * 0.48f, -r * 0.28f)
+                    lineTo(r * 0.48f, r * 0.28f)
+                    lineTo(r * 0.78f, r * 0.26f)
+                    close()
+                }
+                drawPath(wolfHead, color = furMid)
+                drawPath(wolfHead, color = ModelInk, style = Stroke(width = outline * 0.85f, join = StrokeJoin.Round))
+                // Dark snout nose tip
+                drawCircle(color = ModelInk, radius = r * 0.09f, center = Offset(r * 1.13f, 0f))
+                // Swept triangular wolf ears
+                for (earSign in listOf(-1f, 1f)) {
+                    val ear = Path().apply {
+                        moveTo(r * 0.66f, earSign * r * 0.20f)
+                        lineTo(r * 0.36f, earSign * r * 0.52f)
+                        lineTo(r * 0.50f, earSign * r * 0.16f)
+                        close()
+                    }
+                    drawPath(ear, color = furDark)
+                    drawPath(ear, color = ModelInk, style = Stroke(width = outline * 0.7f, join = StrokeJoin.Round))
+                }
+                // Glowing fierce wolf eyes
+                val wolfEye = if (flash) Color.White else Color(0xFFFDE047)
+                drawCircle(color = wolfEye, radius = r * 0.075f, center = Offset(r * 0.80f, -r * 0.12f))
+                drawCircle(color = wolfEye, radius = r * 0.075f, center = Offset(r * 0.80f, r * 0.12f))
+
+                // 5. Armored cavalry rider astride with faction saddlecloth
+                drawRoundRect(
+                    color = accent,
+                    topLeft = Offset(-r * 0.44f, -r * 0.40f),
+                    size = Size(r * 0.58f, r * 0.80f),
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                drawRoundRect(
+                    color = ModelInk,
+                    topLeft = Offset(-r * 0.44f, -r * 0.40f),
+                    size = Size(r * 0.58f, r * 0.80f),
+                    cornerRadius = CornerRadius(4f, 4f),
+                    style = Stroke(width = outline * 0.75f)
+                )
+                // Rider armored shoulders & cavalry helm
+                val riderCenter = Offset(-r * 0.12f, 0f)
+                drawOval(color = furDark, topLeft = riderCenter - Offset(r * 0.24f, r * 0.36f), size = Size(r * 0.48f, r * 0.72f))
+                drawCircle(color = ModelInk, radius = r * 0.30f, center = riderCenter)
+                drawCircle(color = armor, radius = r * 0.23f, center = riderCenter)
+                drawCircle(color = accentHi, radius = r * 0.10f, center = riderCenter - Offset(r * 0.08f, 0f))
+
+                // 6. Leveled cavalry lance with fluttering faction pennant
+                val lanceY = -r * 0.44f
+                val lanceStart = Offset(-r * 0.42f, lanceY)
+                val lanceTip = Offset(r * 1.32f, lanceY)
+                drawLine(ModelInk, lanceStart, lanceTip, strokeWidth = (r * 0.19f).coerceAtLeast(2.2f), cap = StrokeCap.Round)
+                drawLine(Color(0xFF92400E), lanceStart, Offset(r * 0.98f, lanceY), strokeWidth = (r * 0.11f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
+                // Steel lance tip
+                val spearhead = Path().apply {
+                    moveTo(r * 0.94f, lanceY - r * 0.10f)
+                    lineTo(lanceTip.x, lanceY)
+                    lineTo(r * 0.94f, lanceY + r * 0.10f)
+                    close()
+                }
+                drawPath(spearhead, color = armor)
+                // Fluttering faction pennant tied behind spearhead
+                val pennantWave = sin(walkPhase * 1.8f) * r * 0.12f
+                val pennant = Path().apply {
+                    moveTo(r * 0.92f, lanceY)
+                    lineTo(r * 0.46f, lanceY - r * 0.28f + pennantWave)
+                    lineTo(r * 0.62f, lanceY - r * 0.04f + pennantWave * 0.5f)
+                    close()
+                }
+                drawPath(pennant, color = accent)
+                drawPath(pennant, color = SovereignGoldBright, style = Stroke(width = (r * 0.055f).coerceAtLeast(0.9f), join = StrokeJoin.Round))
+            }
+
+            TroopType.RUNE_GOLEM -> {
+                val basaltDark = applyTroopTint(Color(0xFF374151), flash, isSlowed)
+                val basaltMid = applyTroopTint(Color(0xFF525B6B), flash, isSlowed)
+                val basaltLight = applyTroopTint(Color(0xFF818B9C), flash, isSlowed)
+                val runeViolet = applyTroopTint(ArcaneViolet, flash, isSlowed)
+                val runeCyan = applyTroopTint(FrostCyan, flash, isSlowed)
+
+                // 1. Lumbering heavy polygonal stone feet
+                val footShift = stride * r * 0.22f
+                for (sideSign in listOf(-1f, 1f)) {
+                    val fx = -r * 0.14f + sideSign * footShift
+                    val fy = sideSign * r * 0.46f
+                    drawRegularPolygon(Offset(fx, fy), r * 0.28f, 6, 0.2f, basaltDark)
+                    drawRegularPolygon(Offset(fx, fy), r * 0.28f, 6, 0.2f, ModelInk, strokeWidth = outline * 0.8f)
+                }
+
+                // 2. Articulated counter-swinging heavy basalt gauntlets
+                val armSwing = stride * r * 0.30f
+                val leftFist = Offset(r * 0.34f + armSwing, -r * 0.78f)
+                val rightFist = Offset(r * 0.34f - armSwing, r * 0.78f)
+                for ((fistPos, sideSign) in listOf(leftFist to -1f, rightFist to 1f)) {
+                    // Thick articulated stone forearm connecting shoulder to gauntlet
+                    val shoulder = Offset(-r * 0.06f, sideSign * r * 0.54f)
+                    drawLine(ModelInk, shoulder, fistPos, strokeWidth = r * 0.44f, cap = StrokeCap.Round)
+                    drawLine(basaltDark, shoulder, fistPos, strokeWidth = r * 0.32f, cap = StrokeCap.Round)
+                    // Heavy polygonal basalt boulder gauntlet
+                    drawRegularPolygon(fistPos, r * 0.38f, 6, 0.35f * sideSign, basaltMid)
+                    drawRegularPolygon(fistPos - Offset(r * 0.06f, r * 0.06f), r * 0.20f, 5, 0f, basaltLight)
+                    drawRegularPolygon(fistPos, r * 0.38f, 6, 0.35f * sideSign, ModelInk, strokeWidth = outline * 0.9f)
+                    // Glowing runic fissure across knuckles
+                    drawLine(
+                        color = runeCyan,
+                        start = fistPos + Offset(r * 0.08f, -r * 0.14f),
+                        end = fistPos + Offset(r * 0.14f, r * 0.14f),
+                        strokeWidth = (r * 0.09f).coerceAtLeast(1.2f),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // 3. Broad hulking polygonal basalt torso & boulder shoulders
+                val torso = Path().apply {
+                    moveTo(r * 0.62f, -r * 0.38f)
+                    lineTo(r * 0.62f, r * 0.38f)
+                    lineTo(r * 0.16f, r * 0.74f)
+                    lineTo(-r * 0.56f, r * 0.62f)
+                    lineTo(-r * 0.76f, 0f)
+                    lineTo(-r * 0.56f, -r * 0.62f)
+                    lineTo(r * 0.16f, -r * 0.74f)
+                    close()
+                }
+                drawPath(torso, color = basaltMid)
+                drawPath(torso, color = ModelInk, style = Stroke(width = outline * 1.1f, join = StrokeJoin.Round))
+
+                // Massive articulated boulder shoulder pauldrons with faction trim runes
+                for (sideSign in listOf(-1f, 1f)) {
+                    val sc = Offset(-r * 0.04f, sideSign * r * 0.58f)
+                    drawRegularPolygon(sc, r * 0.36f, 6, 0.4f, basaltLight)
+                    drawRegularPolygon(sc, r * 0.36f, 6, 0.4f, ModelInk, strokeWidth = outline * 0.9f)
+                    drawCircle(color = accent, radius = r * 0.12f, center = sc)
+                }
+
+                // 4. Cracked violet-cyan glowing runic core & radiating chest fissures
+                val coreCenter = Offset(-r * 0.12f, 0f)
+                val fissureStroke = (r * 0.10f).coerceAtLeast(1.4f)
+                for (aDeg in listOf(-140f, -55f, 55f, 140f)) {
+                    val aRad = Math.toRadians(aDeg.toDouble()).toFloat()
+                    drawLine(
+                        color = runeViolet.copy(alpha = 0.88f),
+                        start = coreCenter,
+                        end = coreCenter + Offset(cos(aRad) * r * 0.54f, sin(aRad) * r * 0.54f),
+                        strokeWidth = fissureStroke,
+                        cap = StrokeCap.Round
+                    )
+                }
+                drawRegularPolygon(coreCenter, r * 0.36f, 6, 0f, runeViolet)
+                drawRegularPolygon(coreCenter, r * 0.24f, 6, (PI / 6.0).toFloat(), runeCyan)
+                drawCircle(color = Color(0xFFF5F3FF), radius = r * 0.12f, center = coreCenter)
+
+                // 5. Carved rune-eyed stone monolith head
+                val headCenter = Offset(r * 0.42f, 0f)
+                drawRegularPolygon(headCenter, r * 0.36f, 6, (PI / 6.0).toFloat(), basaltLight)
+                drawRegularPolygon(headCenter, r * 0.36f, 6, (PI / 6.0).toFloat(), ModelInk, strokeWidth = outline * 0.95f)
+                // Glowing cyan-violet carved rune eyes
+                for (eyeSign in listOf(-1f, 1f)) {
+                    val eyePos = Offset(headCenter.x + r * 0.14f, eyeSign * r * 0.13f)
+                    drawCircle(color = ModelInk, radius = r * 0.10f, center = eyePos)
+                    drawCircle(color = runeCyan, radius = r * 0.072f, center = eyePos)
+                    drawCircle(color = Color.White, radius = r * 0.032f, center = eyePos)
+                }
+            }
+
+            TroopType.SIEGE_RAM -> {
+                val oakDark = applyTroopTint(Color(0xFF6B3410), flash, isSlowed)
+                val oakLight = applyTroopTint(Color(0xFF9A4E1A), flash, isSlowed)
+                val ironDark = applyTroopTint(Color(0xFF1E293B), flash, isSlowed)
+                val ironMid = applyTroopTint(Color(0xFF475569), flash, isSlowed)
+                val ironLight = applyTroopTint(Color(0xFFCBD5E1), flash, isSlowed)
+                val bronze = applyTroopTint(SovereignGold, flash, isSlowed)
+                val bronzeBright = applyTroopTint(SovereignGoldBright, flash, isSlowed)
+
+                // 1. Heavy iron axles & 4 spoked iron wheels visibly rotating with walkPhase!
+                val axleXs = listOf(-r * 0.48f, r * 0.38f)
+                val wheelW = r * 0.48f
+                val wheelH = r * 0.25f
+                for (ax in axleXs) {
+                    // Iron cross axle beam
+                    drawLine(
+                        color = ironDark,
+                        start = Offset(ax, -r * 0.88f),
+                        end = Offset(ax, r * 0.88f),
+                        strokeWidth = (r * 0.16f).coerceAtLeast(2.0f),
+                        cap = StrokeCap.Round
+                    )
+                    for (sideSign in listOf(-1f, 1f)) {
+                        val wy = sideSign * r * 0.78f
+                        val wTopLeft = Offset(ax - wheelW * 0.5f, wy - wheelH * 0.5f)
+                        val wCorner = CornerRadius(wheelH * 0.38f, wheelH * 0.38f)
+                        // Iron-banded wheel tire
+                        drawRoundRect(ModelInk, wTopLeft - Offset(1.2f, 1.2f), Size(wheelW + 2.4f, wheelH + 2.4f), wCorner)
+                        drawRoundRect(ironDark, wTopLeft, Size(wheelW, wheelH), wCorner)
+                        drawRoundRect(
+                            color = oakDark,
+                            topLeft = Offset(wTopLeft.x + wheelW * 0.10f, wTopLeft.y + wheelH * 0.18f),
+                            size = Size(wheelW * 0.80f, wheelH * 0.64f),
+                            cornerRadius = CornerRadius(2f, 2f)
+                        )
+                        // Turning iron wheel spokes rolling across the wheel face with walkPhase!
+                        for (k in 0 until 4) {
+                            val spokeAngle = walkPhase * 1.8f + k * (PI.toFloat() * 0.5f)
+                            if (cos(spokeAngle) >= -0.15f) {
+                                val sx = ax + sin(spokeAngle) * (wheelW * 0.38f)
+                                drawLine(
+                                    color = ironLight,
+                                    start = Offset(sx, wy - wheelH * 0.42f),
+                                    end = Offset(sx, wy + wheelH * 0.42f),
+                                    strokeWidth = (r * 0.065f).coerceAtLeast(1.1f),
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
+                        // Outer iron axle hub cap
+                        drawCircle(color = ironLight, radius = r * 0.07f, center = Offset(ax, wy + sideSign * wheelH * 0.44f))
+                    }
+                }
+
+                // 2. Heavy battering ram timber log & gleaming bronze/iron horned ram-head protruding forward (+X)
+                val ramSwing = sin(walkPhase * 0.9f) * r * 0.07f
+                val ramStart = Offset(r * 0.46f, 0f)
+                val ramEnd = Offset(r * 1.18f + ramSwing, 0f)
+                drawLine(ModelInk, ramStart, ramEnd, strokeWidth = r * 0.38f, cap = StrokeCap.Round)
+                drawLine(oakDark, ramStart, ramEnd - Offset(r * 0.12f, 0f), strokeWidth = r * 0.26f, cap = StrokeCap.Round)
+                // Swept curved bronze/iron ram horns
+                for (hornSign in listOf(-1f, 1f)) {
+                    val horn = Path().apply {
+                        moveTo(ramEnd.x - r * 0.08f, hornSign * r * 0.12f)
+                        lineTo(ramEnd.x - r * 0.02f, hornSign * r * 0.42f)
+                        lineTo(ramEnd.x - r * 0.28f, hornSign * r * 0.36f)
+                        lineTo(ramEnd.x - r * 0.18f, hornSign * r * 0.16f)
+                        close()
+                    }
+                    drawPath(horn, color = ironLight)
+                    drawPath(horn, color = ModelInk, style = Stroke(width = outline * 0.7f, join = StrokeJoin.Round))
+                }
+                // Cast bronze ram-head snout cap
+                val ramHead = Path().apply {
+                    moveTo(ramEnd.x + r * 0.16f, 0f)
+                    lineTo(ramEnd.x - r * 0.06f, -r * 0.22f)
+                    lineTo(ramEnd.x - r * 0.24f, -r * 0.16f)
+                    lineTo(ramEnd.x - r * 0.24f, r * 0.16f)
+                    lineTo(ramEnd.x - r * 0.06f, r * 0.22f)
+                    close()
+                }
+                drawPath(ramHead, color = bronze)
+                drawPath(ramHead, color = ModelInk, style = Stroke(width = outline * 0.8f, join = StrokeJoin.Round))
+                drawCircle(color = bronzeBright, radius = r * 0.08f, center = Offset(ramEnd.x + r * 0.02f, 0f))
+
+                // 3. Pitched iron-plated oak roof canopy with beam ribs & metallic rivets
+                val hullLeft = -r * 0.88f
+                val hullTop = -r * 0.66f
+                val hullW = r * 1.62f
+                val hullH = r * 1.32f
+                val hullCorner = CornerRadius(r * 0.18f, r * 0.18f)
+
+                // Lower/upper pitched roof slopes (two-tone 3D ridge shading)
+                drawRoundRect(oakDark, Offset(hullLeft, hullTop), Size(hullW, hullH), hullCorner)
+                drawRoundRect(
+                    color = oakLight,
+                    topLeft = Offset(hullLeft + 1f, hullTop + 1f),
+                    size = Size(hullW - 2f, hullH * 0.50f),
+                    cornerRadius = hullCorner
+                )
+                // Faction heraldic side-plates along eaves
+                drawRect(accent, Offset(hullLeft + r * 0.20f, hullTop + r * 0.05f), Size(hullW - r * 0.40f, r * 0.14f))
+                drawRect(accent, Offset(hullLeft + r * 0.20f, hullTop + hullH - r * 0.19f), Size(hullW - r * 0.40f, r * 0.14f))
+
+                // 3 heavy iron cross-beam reinforcement ribs + gleaming rivets
+                val ribXs = listOf(-r * 0.60f, -r * 0.08f, r * 0.44f)
+                for (rx in ribXs) {
+                    drawLine(
+                        color = ironDark,
+                        start = Offset(rx, hullTop + 2f),
+                        end = Offset(rx, hullTop + hullH - 2f),
+                        strokeWidth = (r * 0.16f).coerceAtLeast(2.0f)
+                    )
+                    drawLine(
+                        color = ironMid,
+                        start = Offset(rx, hullTop + 3f),
+                        end = Offset(rx, hullTop + hullH - 3f),
+                        strokeWidth = (r * 0.08f).coerceAtLeast(1.1f)
+                    )
+                    // Metallic rivets along each iron strap
+                    for (ry in listOf(-r * 0.42f, 0f, r * 0.42f)) {
+                        drawCircle(color = ironLight, radius = (r * 0.055f).coerceAtLeast(0.9f), center = Offset(rx, ry))
+                    }
+                }
+                // Central armored iron roof ridge spine
+                drawLine(
+                    color = ironDark,
+                    start = Offset(hullLeft + 2f, 0f),
+                    end = Offset(hullLeft + hullW - 2f, 0f),
+                    strokeWidth = (r * 0.18f).coerceAtLeast(2.2f),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = ironLight,
+                    start = Offset(hullLeft + 4f, 0f),
+                    end = Offset(hullLeft + hullW - 4f, 0f),
+                    strokeWidth = (r * 0.07f).coerceAtLeast(1.0f),
+                    cap = StrokeCap.Round
+                )
+                // Crisp outer ink outline around roof canopy
+                drawRoundRect(
+                    color = ModelInk,
+                    topLeft = Offset(hullLeft, hullTop),
+                    size = Size(hullW, hullH),
+                    cornerRadius = hullCorner,
+                    style = Stroke(width = outline * 1.05f)
+                )
+
+                // 4. Twin fluttering faction banners mounted at the stern (-X)
+                val bannerWave = sin(walkPhase * 1.6f) * r * 0.14f
+                for (sideSign in listOf(-1f, 1f)) {
+                    val polePos = Offset(-r * 0.80f, sideSign * r * 0.48f)
+                    val flag = Path().apply {
+                        moveTo(polePos.x, polePos.y - r * 0.11f)
+                        lineTo(polePos.x - r * 0.52f, polePos.y - r * 0.14f + bannerWave * sideSign)
+                        lineTo(polePos.x - r * 0.36f, polePos.y + bannerWave * 0.5f * sideSign)
+                        lineTo(polePos.x - r * 0.52f, polePos.y + r * 0.14f + bannerWave * sideSign)
+                        lineTo(polePos.x, polePos.y + r * 0.11f)
+                        close()
+                    }
+                    drawPath(flag, color = accent)
+                    drawPath(flag, color = bronzeBright, style = Stroke(width = (r * 0.055f).coerceAtLeast(0.9f), join = StrokeJoin.Round))
+                    drawCircle(color = ModelInk, radius = r * 0.10f, center = polePos)
+                    drawCircle(color = bronzeBright, radius = r * 0.065f, center = polePos)
+                }
+            }
+        }
     }
 }
 

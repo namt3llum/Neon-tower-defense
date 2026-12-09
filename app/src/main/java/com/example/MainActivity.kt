@@ -42,6 +42,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.audio.AudioSettings
+import com.example.audio.BastionAudioManager
 import com.example.data.BastionDatabase
 import com.example.data.MatchRepository
 import com.example.ui.BastionViewModel
@@ -70,7 +72,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             BastionDuelTheme {
                 val vm: BastionViewModel = viewModel(
-                    factory = BastionViewModel.Factory(repository)
+                    factory = BastionViewModel.Factory.withAudioFactory(repository) {
+                        BastionAudioManager(applicationContext)
+                    }
                 )
                 BastionDuelApp(viewModel = vm)
             }
@@ -92,16 +96,26 @@ private enum class HomeTab(
 @Composable
 private fun BastionDuelApp(viewModel: BastionViewModel) {
     val battleState by viewModel.battleState.collectAsStateWithLifecycle()
+    val audioSettings by viewModel.audioSettings.collectAsStateWithLifecycle()
     val careerStats by viewModel.careerStats.collectAsStateWithLifecycle()
     val matchHistory by viewModel.matchHistory.collectAsStateWithLifecycle()
     var activeTab by rememberSaveable { mutableStateOf(HomeTab.WAR_ROOM) }
 
-    // Auto-pause any active unfinished battle when the app is backgrounded
+    // Auto-pause any active unfinished battle and manage procedural audio on background/foreground
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                viewModel.setPaused(true)
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.setPaused(true)
+                    viewModel.onAppPaused()
+                }
+
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.onAppResumed()
+                }
+
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -124,7 +138,10 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
             onToggleSpeed = viewModel::toggleSpeed,
             onSetPaused = viewModel::setPaused,
             onRestart = viewModel::restartMatch,
-            onExitToWarRoom = viewModel::exitMatch
+            onExitToWarRoom = viewModel::exitMatch,
+            audioSettings = audioSettings,
+            onToggleMusic = viewModel::toggleMusic,
+            onToggleSfx = viewModel::toggleSfx
         )
         return
     }
@@ -162,6 +179,9 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
                     activeTab = activeTab,
                     careerStats = careerStats,
                     matchHistory = matchHistory,
+                    audioSettings = audioSettings,
+                    onToggleMusic = viewModel::toggleMusic,
+                    onToggleSfx = viewModel::toggleSfx,
                     onStartMatch = viewModel::startMatch,
                     onClearHistory = viewModel::clearHistory,
                     modifier = Modifier.weight(1f)
@@ -201,6 +221,9 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
                     activeTab = activeTab,
                     careerStats = careerStats,
                     matchHistory = matchHistory,
+                    audioSettings = audioSettings,
+                    onToggleMusic = viewModel::toggleMusic,
+                    onToggleSfx = viewModel::toggleSfx,
                     onStartMatch = viewModel::startMatch,
                     onClearHistory = viewModel::clearHistory,
                     modifier = Modifier.padding(innerPadding)
@@ -215,6 +238,9 @@ private fun HomeTabContent(
     activeTab: HomeTab,
     careerStats: com.example.data.CareerStats,
     matchHistory: List<com.example.data.MatchRecordEntity>,
+    audioSettings: AudioSettings,
+    onToggleMusic: () -> Unit,
+    onToggleSfx: () -> Unit,
     onStartMatch: (com.example.game.model.AiDifficulty) -> Unit,
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier
@@ -223,7 +249,10 @@ private fun HomeTabContent(
         HomeTab.WAR_ROOM -> WarRoomScreen(
             careerStats = careerStats,
             onStartMatch = onStartMatch,
-            modifier = modifier
+            modifier = modifier,
+            audioSettings = audioSettings,
+            onToggleMusic = onToggleMusic,
+            onToggleSfx = onToggleSfx
         )
 
         HomeTab.CODEX -> CodexScreen(modifier = modifier)
