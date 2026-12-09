@@ -1,0 +1,6 @@
+{
+  "name": "Bastion Duel",
+  "description": "A 1v1 Fantasy Kingdoms tower defense game balancing castle defense and offensive troop income strategy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

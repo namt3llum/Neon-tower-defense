@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">Bastion Duel</string>
+    <string name="subtitle_war_room">1v1 Kingdom Siege</string>
+    <string name="nav_battle">War Room</string>
+    <string name="nav_codex">Codex</string>
+    <string name="nav_chronicle">Chronicle</string>
+    <string name="section_choose_rival">Challenge a Rival Commander</string>
+    <string name="section_career_stats">Royal Campaign Record</string>
+    <string name="stat_wins">Wins</string>
+    <string name="stat_win_rate">Win Rate</string>
+    <string name="stat_streak">Best Streak</string>
+    <string name="stat_peak_eco">Peak Eco</string>
+    <string name="action_launch_duel">Launch Duel</string>
+    <string name="action_rematch">Rematch</string>
+    <string name="action_war_room">War Room</string>
+    <string name="action_resume">Resume Battle</string>
+    <string name="action_restart">Restart Duel</string>
+    <string name="action_surrender">Retreat</string>
+    <string name="battle_paused_title">Battle Paused</string>
+    <string name="battle_victory_title">Victory Claimed</string>
+    <string name="battle_defeat_title">Bastion Fallen</string>
+    <string name="dock_summon_hint">Summon Troops (Builds +Eco)</string>
+    <string name="dock_build_hint">Construct Tower on Plot</string>
+    <string name="dock_inspect_hint">Tower Garrison</string>
+    <string name="action_upgrade">Upgrade</string>
+    <string name="action_max_level">Max Tier</string>
+    <string name="action_sell">Sell</string>
+    <string name="codex_tab_towers">Defense Towers</string>
+    <string name="codex_tab_troops">Attack Troops</string>
+    <string name="chronicle_empty_title">No Battles Recorded Yet</string>
+    <string name="chronicle_empty_subtitle">Challenge Squire Cedric in the War Room to forge your kingdom\'s legend.</string>
+    <string name="cd_kingdom_banner">Royal Azure and Crimson castles facing off across a valley</string>
+    <string name="cd_pause_battle">Pause battle</string>
+    <string name="cd_toggle_speed">Toggle battle speed</string>
+    <string name="cd_dismiss_panel">Close tower panel</string>
+</resources>

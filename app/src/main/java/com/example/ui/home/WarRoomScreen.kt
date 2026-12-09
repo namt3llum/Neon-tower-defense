@@ -1,0 +1,464 @@
+package com.example.ui.home
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.CareerStats
+import com.example.game.model.AiDifficulty
+import com.example.ui.theme.CrimsonBanner
+import com.example.ui.theme.CrimsonSoft
+import com.example.ui.theme.EmeraldEco
+import com.example.ui.theme.MutedSilver
+import com.example.ui.theme.ObsidianNight
+import com.example.ui.theme.OnGoldDark
+import com.example.ui.theme.ParchmentInk
+import com.example.ui.theme.RoyalAzure
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.SlateSurfaceHigh
+import com.example.ui.theme.SovereignGold
+import com.example.ui.theme.SovereignGoldBright
+
+@Composable
+fun WarRoomScreen(
+    careerStats: CareerStats,
+    onStartMatch: (AiDifficulty) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianNight),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Hero Kingdom Clash Banner
+            item {
+                WarRoomHeroHeader()
+            }
+
+            // 2. Career Campaign Record Bar
+            item {
+                CareerStatsRow(
+                    stats = careerStats,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+
+            // 3. Tactical Rule Callout
+            item {
+                TacticalRuleBanner(modifier = Modifier.padding(horizontal = 16.dp))
+            }
+
+            // 4. Section Title: Challenge a Rival Commander
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.section_choose_rival),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = ParchmentInk
+                    )
+                    Text(
+                        text = "1v1 vs. AI",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SovereignGold
+                    )
+                }
+            }
+
+            // 5. Three Selectable AI Commander Cards
+            items(AiDifficulty.entries, key = { it.name }) { difficulty ->
+                CommanderChallengeCard(
+                    difficulty = difficulty,
+                    winsAgainstTier = careerStats.winsByDifficulty[difficulty] ?: 0,
+                    onLaunch = { onStartMatch(difficulty) },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WarRoomHeroHeader() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(210.dp)
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.img_kingdom_clash_banner_1796778058125),
+            contentDescription = stringResource(R.string.cd_kingdom_banner),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            ObsidianNight.copy(alpha = 0.25f),
+                            ObsidianNight.copy(alpha = 0.55f),
+                            ObsidianNight
+                        )
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 18.dp, vertical = 14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = SovereignGold.copy(alpha = 0.18f),
+                border = BorderStroke(1.dp, SovereignGold.copy(alpha = 0.6f))
+            ) {
+                Text(
+                    text = stringResource(R.string.subtitle_war_room).uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = SovereignGoldBright,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.displaySmall,
+                color = ParchmentInk
+            )
+            Text(
+                text = "Fortify your bastion. Summon siege legions to fuel your gold income.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = ParchmentInk.copy(alpha = 0.82f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CareerStatsRow(
+    stats: CareerStats,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StatTile(
+            label = stringResource(R.string.stat_wins),
+            value = "${stats.wins}",
+            accent = SovereignGoldBright,
+            modifier = Modifier.weight(1f)
+        )
+        StatTile(
+            label = stringResource(R.string.stat_win_rate),
+            value = if (stats.totalMatches == 0) "—" else "${stats.winRatePercent}%",
+            accent = RoyalAzure,
+            modifier = Modifier.weight(1f)
+        )
+        StatTile(
+            label = stringResource(R.string.stat_streak),
+            value = "${stats.bestWinStreak}",
+            accent = CrimsonBanner,
+            modifier = Modifier.weight(1f)
+        )
+        StatTile(
+            label = stringResource(R.string.stat_peak_eco),
+            value = if (stats.highestEco == 0) "—" else "+${stats.highestEco}",
+            accent = EmeraldEco,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun StatTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = SlateSurface,
+        border = BorderStroke(1.dp, SlateBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = accent
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MutedSilver,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun TacticalRuleBanner(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = SlateSurfaceHigh,
+        border = BorderStroke(1.dp, SovereignGold.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = SovereignGold.copy(alpha = 0.16f),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.TrendingUp,
+                        contentDescription = null,
+                        tint = SovereignGoldBright,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Dual Economy Strategy",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = SovereignGoldBright
+                )
+                Text(
+                    text = "Defeat enemy troops for bounty gold, and summon offensive troops to permanently boost your 6s passive income.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSilver
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommanderChallengeCard(
+    difficulty: AiDifficulty,
+    winsAgainstTier: Int,
+    onLaunch: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tierColor = when (difficulty) {
+        AiDifficulty.EASY -> EmeraldEco
+        AiDifficulty.MEDIUM -> SovereignGold
+        AiDifficulty.HARD -> CrimsonBanner
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, if (difficulty == AiDifficulty.HARD) CrimsonBanner.copy(alpha = 0.5f) else SlateBorder)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = difficulty.avatarRes),
+                    contentDescription = difficulty.commanderName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.5.dp, tierColor.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = tierColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, tierColor.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = difficulty.tierLabel.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = tierColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (winsAgainstTier > 0) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.EmojiEvents,
+                                    contentDescription = null,
+                                    tint = SovereignGoldBright,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    text = "$winsAgainstTier",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SovereignGoldBright
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = difficulty.commanderName,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = ParchmentInk
+                    )
+                    Text(
+                        text = difficulty.commanderTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSilver
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = difficulty.strategySummary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = ParchmentInk.copy(alpha = 0.85f)
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MiniMetaBadge(
+                        icon = Icons.Filled.Shield,
+                        label = "${difficulty.startingGold}g start",
+                        tint = MutedSilver
+                    )
+                    MiniMetaBadge(
+                        icon = Icons.Rounded.LocalFireDepartment,
+                        label = "+${difficulty.startingIncome} eco",
+                        tint = tierColor
+                    )
+                }
+
+                Button(
+                    onClick = onLaunch,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("launch_${difficulty.name.lowercase()}_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (difficulty == AiDifficulty.HARD) CrimsonBanner else SovereignGold,
+                        contentColor = if (difficulty == AiDifficulty.HARD) ParchmentInk else OnGoldDark
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.action_launch_duel),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniMetaBadge(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = SlateSurfaceHigh
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+            Text(text = label, style = MaterialTheme.typography.labelSmall, color = MutedSilver)
+        }
+    }
+}
