@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -33,23 +38,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.ui.unit.sp
+import com.example.game.model.ArenaMapLayout
+import com.example.game.model.GameCatalog
 import com.example.game.model.TowerType
 import com.example.game.model.TroopType
+import com.example.ui.battle.TowerVisualPreview
 import com.example.ui.battle.accentColor
 import com.example.ui.battle.icon
 import com.example.ui.battle.tintColor
+import com.example.ui.theme.ArcaneViolet
+import com.example.ui.theme.BombardEmber
 import com.example.ui.theme.CrimsonBanner
 import com.example.ui.theme.EmeraldEco
+import com.example.ui.theme.FrostCyan
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianNight
 import com.example.ui.theme.OnGoldDark
 import com.example.ui.theme.ParchmentInk
 import com.example.ui.theme.RoyalAzure
+import com.example.ui.theme.RoyalAzureGlow
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SlateSurfaceHigh
@@ -82,13 +96,13 @@ fun CodexScreen(
                 color = ParchmentInk
             )
             Text(
-                text = "Master every tower synergy and offensive troop ratio.",
+                text = "Master every tower synergy, offensive troop ratio, and 1v1 siege rule.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MutedSilver
             )
             Spacer(Modifier.height(14.dp))
 
-            // Segmented Tabs
+            // 3-Segment Tabs: Towers | Troops | Rules
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -97,7 +111,7 @@ fun CodexScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CodexTabButton(
-                    label = stringResource(R.string.codex_tab_towers),
+                    label = "Towers",
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     modifier = Modifier
@@ -105,12 +119,20 @@ fun CodexScreen(
                         .testTag("codex_tab_towers")
                 )
                 CodexTabButton(
-                    label = stringResource(R.string.codex_tab_troops),
+                    label = "Troops",
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("codex_tab_troops")
+                )
+                CodexTabButton(
+                    label = "Rules",
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("codex_tab_rules")
                 )
             }
 
@@ -121,13 +143,89 @@ fun CodexScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (selectedTab == 0) {
-                    items(TowerType.entries, key = { it.name }) { tower ->
-                        TowerCodexCard(tower)
+                when (selectedTab) {
+                    0 -> {
+                        items(TowerType.entries, key = { it.name }) { tower ->
+                            TowerCodexCard(tower)
+                        }
                     }
-                } else {
-                    items(TroopType.entries, key = { it.name }) { troop ->
-                        TroopCodexCard(troop)
+
+                    1 -> {
+                        items(TroopType.entries, key = { it.name }) { troop ->
+                            TroopCodexCard(troop)
+                        }
+                    }
+
+                    else -> {
+                        item(key = "rules_header") {
+                            Text(
+                                text = "1v1 Battle Rules & Economy",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SovereignGoldBright
+                            )
+                        }
+                        item(key = "rules_standard_waves") {
+                            val prepSec = ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS.toInt()
+                            val waveSec = ArenaMapLayout.WAVE_INTERVAL_SECONDS.toInt()
+                            val r1Title = GameCatalog.roundWaveSpec(1).title
+                            val r10Title = GameCatalog.roundWaveSpec(10).title
+                            RuleCodexCard(
+                                icon = Icons.Filled.Shield,
+                                accent = RoyalAzure,
+                                title = "Standard Round Waves",
+                                subtitle = "Mirrored Pressure on Both Lanes",
+                                description = "After an ${prepSec}s Prep Phase, mirrored standard waves launch onto both lanes every ${waveSec}s. Waves escalate across 10 named rounds (R1 $r1Title through R10 $r10Title) into relentless Overtime Surges (R11+) until a ${ArenaMapLayout.STARTING_CASTLE_HP} HP bastion falls.",
+                                badges = listOf(
+                                    "PREP" to "${prepSec}s",
+                                    "INTERVAL" to "${waveSec}s",
+                                    "OVERTIME" to "R11+"
+                                )
+                            )
+                        }
+                        item(key = "rules_summons") {
+                            val ecoSec = ArenaMapLayout.INCOME_TICK_SECONDS.toInt()
+                            RuleCodexCard(
+                                icon = Icons.AutoMirrored.Filled.TrendingUp,
+                                accent = CrimsonBanner,
+                                title = "Additional Summoned Attackers",
+                                subtitle = "Offense Fuels Passive Income",
+                                description = "Spend gold anytime to send extra attackers onto your rival's lane. Light units (Goblin, Footman) offer the best eco ROI, while heavy siege units (Golem, Siege Ram) prioritize lethal pressure over eco. Passive drops pay every ${ecoSec}s (base +${ArenaMapLayout.STARTING_INCOME}g up to ${ArenaMapLayout.MAX_PASSIVE_INCOME}g cap).",
+                                badges = listOf(
+                                    "UNLOCKS" to "R1–R4",
+                                    "PASSIVE DROP" to "Every ${ecoSec}s",
+                                    "ECO CAP" to "${ArenaMapLayout.MAX_PASSIVE_INCOME}g"
+                                )
+                            )
+                        }
+                        item(key = "rules_bounties") {
+                            RuleCodexCard(
+                                icon = Icons.Filled.MonetizationOn,
+                                accent = SovereignGoldBright,
+                                title = "Instant Kill Bounties",
+                                subtitle = "Immediate Gold on Every Takedown",
+                                description = "Every defeated attacker—from both standard round waves and rival summons—awards instant bounty gold directly to your treasury (+${TroopType.GOBLIN_RAIDER.killBounty}g to +${TroopType.SIEGE_RAM.killBounty}g). Clear waves cleanly to fund upgrades without leaking castle HP.",
+                                badges = listOf(
+                                    "PAYOUT" to "Instant",
+                                    "SOURCES" to "Waves + Summons",
+                                    "SELL REFUND" to "${ArenaMapLayout.SELL_REFUND_PERCENT}%"
+                                )
+                            )
+                        }
+                        item(key = "rules_synergy") {
+                            val chillBonusPct = ((ArenaMapLayout.CHILL_SYNERGY_MULTIPLIER - 1f) * 100).toInt()
+                            RuleCodexCard(
+                                icon = Icons.Filled.AcUnit,
+                                accent = FrostCyan,
+                                title = "Chill Synergy & Counters",
+                                subtitle = "Combo Towers Across ${ArenaMapLayout.MAX_TOWER_PLOTS} Plots",
+                                description = "Frost Obelisks emit full-range AoE pulses that chill all nearby foes. Archer Spires and Bombard Cannons deal +${chillBonusPct}% bonus damage against Frost-slowed attackers. Pair Arcane Spires (armor-piercing chains) to shatter armored Golems and Siege Rams.",
+                                badges = listOf(
+                                    "CHILL BONUS" to "+${chillBonusPct}%",
+                                    "ARMOR PIERCE" to "Arcane / Frost",
+                                    "PLOTS" to "${ArenaMapLayout.MAX_TOWER_PLOTS}"
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -152,7 +250,8 @@ private fun CodexTabButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) OnGoldDark else MutedSilver
+                color = if (selected) OnGoldDark else MutedSilver,
+                maxLines = 1
             )
         }
     }
@@ -161,6 +260,14 @@ private fun CodexTabButton(
 @Composable
 private fun TowerCodexCard(tower: TowerType) {
     val accent = tower.accentColor()
+    val rangeLv1 = (tower.rangeAt(1) * 100).toInt()
+    val rangeLvMax = (tower.rangeAt(TowerType.MAX_LEVEL) * 100).toInt()
+    val targetingNote = if (tower.supportsTargeting) {
+        "First / Strongest / Fastest"
+    } else {
+        "Full-range AoE"
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -180,11 +287,10 @@ private fun TowerCodexCard(tower: TowerType) {
                         modifier = Modifier.size(44.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = tower.icon(),
-                                contentDescription = tower.title,
-                                tint = accent,
-                                modifier = Modifier.size(24.dp)
+                            TowerVisualPreview(
+                                type = tower,
+                                level = TowerType.MAX_LEVEL,
+                                modifier = Modifier.size(38.dp)
                             )
                         }
                     }
@@ -210,10 +316,168 @@ private fun TowerCodexCard(tower: TowerType) {
             Spacer(Modifier.height(10.dp))
             Text(text = tower.description, style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
             Spacer(Modifier.height(10.dp))
+
+            // 4-Stage Visual Upgrade Showcase (Lv.1 -> Lv.2 -> Lv.3 -> Lv.4)
+            Text(
+                text = "VISUAL EVOLUTION (LV.1 → LV.${TowerType.MAX_LEVEL})",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = SovereignGold
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (tierLevel in 1..TowerType.MAX_LEVEL) {
+                    val tier = tower.tierSpec(tierLevel)
+                    val tierCost = when (tierLevel) {
+                        1 -> "${tower.buildCost}g"
+                        2 -> "+${tower.upgradeToLv2Cost}g"
+                        3 -> "+${tower.upgradeToLv3Cost}g"
+                        else -> "+${tower.upgradeToLv4Cost}g"
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (tierLevel == TowerType.MAX_LEVEL) {
+                            SovereignGold.copy(alpha = 0.12f)
+                        } else {
+                            ObsidianNight.copy(alpha = 0.65f)
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (tierLevel == TowerType.MAX_LEVEL) {
+                                SovereignGold.copy(alpha = 0.65f)
+                            } else {
+                                SlateBorder.copy(alpha = 0.65f)
+                            }
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            TowerVisualPreview(
+                                type = tower,
+                                level = tierLevel,
+                                showTierPips = true,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "Lv.$tierLevel",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (tierLevel == TowerType.MAX_LEVEL) SovereignGoldBright else accent,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = tier.tierTitle,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = ParchmentInk,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = tierCost,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                color = SovereignGoldBright,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Synergy Hint & Targeting Callout
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = accent.copy(alpha = 0.10f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.30f))
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                    Text(
+                        text = "Synergy: ${tower.synergyHint}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = ParchmentInk
+                    )
+                    Text(
+                        text = "Targeting: $targetingNote",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (tower.supportsTargeting) MutedSilver else FrostCyan
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CodexStatBadge("DMG", "${tower.damageAt(1).toInt()}→${tower.damageAt(3).toInt()}", SovereignGoldBright)
-                CodexStatBadge("RATE", "${"%.2f".format(tower.baseFireInterval)}s", RoyalAzure)
-                CodexStatBadge("UPGR", "${tower.upgradeToLv2Cost}g / ${tower.upgradeToLv3Cost}g", EmeraldEco)
+                CodexStatBadge(
+                    "DMG",
+                    "${tower.damageAt(1).toInt()}→${tower.damageAt(TowerType.MAX_LEVEL).toInt()}",
+                    SovereignGoldBright
+                )
+                CodexStatBadge(
+                    "RATE",
+                    "${"%.2f".format(tower.fireIntervalAt(1))}→${"%.2f".format(tower.fireIntervalAt(TowerType.MAX_LEVEL))}s",
+                    RoyalAzure
+                )
+                CodexStatBadge("RANGE", "$rangeLv1→$rangeLvMax", RoyalAzureGlow)
+                CodexStatBadge(
+                    "UPGR",
+                    "${tower.upgradeToLv2Cost}/${tower.upgradeToLv3Cost}/${tower.upgradeToLv4Cost}g",
+                    EmeraldEco
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (tower.splashRadius > 0f) {
+                    val s1 = (tower.splashRadiusAt(1) * 100).toInt()
+                    val sMax = (tower.splashRadiusAt(TowerType.MAX_LEVEL) * 100).toInt()
+                    CodexStatBadge("SPLASH", "$s1→$sMax AoE", BombardEmber)
+                }
+                if (tower.volleyTargetsAt(TowerType.MAX_LEVEL) > 1) {
+                    CodexStatBadge("VOLLEY", "2 Bolts (Lv.3+)", SovereignGoldBright)
+                }
+                if (tower.chainCount > 0) {
+                    CodexStatBadge(
+                        "CHAIN",
+                        "+${tower.chainTargetsAt(1)}→+${tower.chainTargetsAt(TowerType.MAX_LEVEL)}",
+                        ArcaneViolet
+                    )
+                }
+                if (tower.slowFactor < 1f) {
+                    val slowLv1 = ((1f - tower.slowFactorAt(1)) * 100).toInt()
+                    val slowLvMax = ((1f - tower.slowFactorAt(TowerType.MAX_LEVEL)) * 100).toInt()
+                    CodexStatBadge(
+                        "SLOW",
+                        "$slowLv1%→$slowLvMax% (${"%.1f".format(tower.slowDurationAt(TowerType.MAX_LEVEL))}s)",
+                        FrostCyan
+                    )
+                }
+                if (tower.armorPiercing) {
+                    CodexStatBadge("PIERCE", "Ignores Armor", ArcaneViolet)
+                }
+                if (tower.hasChillSynergy) {
+                    val chillBase = ((tower.chillBonusMultiplierAt(1) - 1f) * 100).toInt()
+                    val chillMax = ((tower.chillBonusMultiplierAt(TowerType.MAX_LEVEL) - 1f) * 100).toInt()
+                    CodexStatBadge("CHILL", "+$chillBase→+$chillMax%", FrostCyan)
+                }
+                if (!tower.supportsTargeting) {
+                    CodexStatBadge("PULSE", "Full-range AoE", FrostCyan)
+                }
             }
         }
     }
@@ -222,6 +486,9 @@ private fun TowerCodexCard(tower: TowerType) {
 @Composable
 private fun TroopCodexCard(troop: TroopType) {
     val tint = troop.tintColor()
+    val ecoRoi = troop.cost.toFloat() / troop.incomeBonus.coerceAtLeast(1)
+    val ecoIntervalSec = ArenaMapLayout.INCOME_TICK_SECONDS.toInt()
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -251,7 +518,24 @@ private fun TroopCodexCard(troop: TroopType) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text(text = troop.title, style = MaterialTheme.typography.titleLarge, color = ParchmentInk)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(text = troop.title, style = MaterialTheme.typography.titleLarge, color = ParchmentInk)
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = SovereignGold.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, SovereignGold.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "Unlock R${troop.unlockRound}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SovereignGoldBright,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(text = troop.roleTag, style = MaterialTheme.typography.labelSmall, color = tint)
                     }
                 }
@@ -262,7 +546,7 @@ private fun TroopCodexCard(troop: TroopType) {
                         color = SovereignGoldBright
                     )
                     Text(
-                        text = "+${troop.incomeBonus} Eco",
+                        text = "+${troop.incomeBonus}/${ecoIntervalSec}s",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = EmeraldEco
                     )
@@ -274,8 +558,63 @@ private fun TroopCodexCard(troop: TroopType) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CodexStatBadge("HP", "${troop.maxHp.toInt()}", EmeraldEco)
                 CodexStatBadge("ARMOR", "${troop.armor.toInt()}", RoyalAzure)
+                CodexStatBadge("SPEED", "${"%.1f".format(troop.speed * 100)}", RoyalAzureGlow)
                 CodexStatBadge("GATE DMG", "-${troop.castleDamage}", CrimsonBanner)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CodexStatBadge("COOLDOWN", "${"%.2f".format(troop.sendCooldown)}s", MutedSilver)
+                CodexStatBadge("ECO ROI", "${"%.1f".format(ecoRoi)}g/eco", EmeraldEco)
                 CodexStatBadge("BOUNTY", "+${troop.killBounty}g", SovereignGoldBright)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuleCodexCard(
+    icon: ImageVector,
+    accent: Color,
+    title: String,
+    subtitle: String,
+    description: String,
+    badges: List<Pair<String, String>>
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = accent.copy(alpha = 0.16f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = title,
+                            tint = accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(text = title, style = MaterialTheme.typography.titleMedium, color = ParchmentInk)
+                    Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = accent)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(text = description, style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                badges.forEach { (label, value) ->
+                    CodexStatBadge(label = label, value = value, color = accent)
+                }
             }
         }
     }

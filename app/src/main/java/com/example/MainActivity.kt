@@ -27,6 +27,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,6 +37,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.BastionDatabase
@@ -49,7 +53,6 @@ import com.example.ui.theme.BastionDuelTheme
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianNight
 import com.example.ui.theme.OnGoldDark
-import com.example.ui.theme.ParchmentInk
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SovereignGold
 
@@ -93,11 +96,26 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
     val matchHistory by viewModel.matchHistory.collectAsStateWithLifecycle()
     var activeTab by rememberSaveable { mutableStateOf(HomeTab.WAR_ROOM) }
 
+    // Auto-pause any active unfinished battle when the app is backgrounded
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                viewModel.setPaused(true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     val activeBattle = battleState
     if (activeBattle != null) {
         BattleScreen(
             state = activeBattle,
             onPlotTapped = viewModel::selectPlot,
+            onPreviewTower = viewModel::previewTower,
             onBuildTower = viewModel::buildTowerOnSelectedPlot,
             onUpgradeTower = viewModel::upgradeSelectedTower,
             onSellTower = viewModel::sellSelectedTower,

@@ -83,7 +83,7 @@ class BastionViewModel(
 
     fun selectPlot(plotIndex: Int?) {
         _battleState.update { state ->
-            if (state == null || state.isFinished) return@update state
+            if (state == null || state.isFinished || state.isPaused) return@update state
             if (plotIndex == null || plotIndex == state.selectedPlotIndex) {
                 state.copy(selectedPlotIndex = null, previewTowerType = null)
             } else {
@@ -98,7 +98,8 @@ class BastionViewModel(
 
     fun previewTower(towerType: TowerType?) {
         _battleState.update { state ->
-            state?.copy(previewTowerType = towerType)
+            if (state == null || state.isFinished || state.isPaused) return@update state
+            state.copy(previewTowerType = towerType)
         }
     }
 
@@ -106,7 +107,12 @@ class BastionViewModel(
         _battleState.update { state ->
             if (state == null || state.isFinished || state.isPaused) return@update state
             val plot = state.selectedPlotIndex ?: return@update state
-            simulation.applyCommand(state, MatchCommand.BuildTower(Side.PLAYER, plot, towerType))
+            val updated = simulation.applyCommand(state, MatchCommand.BuildTower(Side.PLAYER, plot, towerType))
+            if (plot in updated.player.towers && plot !in state.player.towers) {
+                updated.copy(selectedPlotIndex = null, previewTowerType = null)
+            } else {
+                updated
+            }
         }
     }
 

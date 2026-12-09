@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,9 +23,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material3.Button
@@ -47,11 +48,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.CareerStats
 import com.example.game.model.AiDifficulty
+import com.example.game.model.ArenaMapLayout
 import com.example.ui.theme.CrimsonBanner
-import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.EmeraldEco
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianNight
@@ -155,13 +157,30 @@ private fun WarRoomHeroHeader() {
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            ObsidianNight.copy(alpha = 0.25f),
+                            ObsidianNight.copy(alpha = 0.35f),
                             ObsidianNight.copy(alpha = 0.55f),
                             ObsidianNight
                         )
                     )
                 )
         )
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .testTag("war_room_version_badge"),
+            shape = RoundedCornerShape(999.dp),
+            color = ObsidianNight.copy(alpha = 0.78f),
+            border = BorderStroke(1.dp, SovereignGold.copy(alpha = 0.45f))
+        ) {
+            Text(
+                text = "v${BuildConfig.VERSION_NAME} • Build ${BuildConfig.VERSION_CODE}",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = ParchmentInk.copy(alpha = 0.90f),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -199,13 +218,20 @@ private fun CareerStatsRow(
     stats: CareerStats,
     modifier: Modifier = Modifier
 ) {
+    val recordValue = when {
+        stats.totalMatches == 0 -> "0-0"
+        stats.draws > 0 -> "${stats.wins}-${stats.draws}-${stats.losses}"
+        else -> "${stats.wins}-${stats.losses}"
+    }
+    val recordLabel = if (stats.draws > 0) "W-D-L" else "W-L"
+
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StatTile(
-            label = stringResource(R.string.stat_wins),
-            value = "${stats.wins}",
+            label = recordLabel,
+            value = recordValue,
             accent = SovereignGoldBright,
             modifier = Modifier.weight(1f)
         )
@@ -265,6 +291,10 @@ private fun StatTile(
 
 @Composable
 private fun TacticalRuleBanner(modifier: Modifier = Modifier) {
+    val prepSec = ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS.toInt()
+    val waveSec = ArenaMapLayout.WAVE_INTERVAL_SECONDS.toInt()
+    val ecoSec = ArenaMapLayout.INCOME_TICK_SECONDS.toInt()
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -283,7 +313,7 @@ private fun TacticalRuleBanner(modifier: Modifier = Modifier) {
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Filled.TrendingUp,
+                        imageVector = Icons.AutoMirrored.Filled.TrendingUp,
                         contentDescription = null,
                         tint = SovereignGoldBright,
                         modifier = Modifier.size(20.dp)
@@ -297,7 +327,7 @@ private fun TacticalRuleBanner(modifier: Modifier = Modifier) {
                     color = SovereignGoldBright
                 )
                 Text(
-                    text = "Defeat enemy troops for bounty gold, and summon offensive troops to permanently boost your 6s passive income.",
+                    text = "Defend mirrored round waves (every ${waveSec}s after ${prepSec}s prep) for instant kill bounties, and summon additional attackers onto your rival to permanently boost ${ecoSec}s passive gold drops.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MutedSilver
                 )
@@ -409,7 +439,7 @@ private fun CommanderChallengeCard(
                     )
                     MiniMetaBadge(
                         icon = Icons.Rounded.LocalFireDepartment,
-                        label = "+${difficulty.startingIncome} eco",
+                        label = "+${difficulty.startingIncome}/${ArenaMapLayout.INCOME_TICK_SECONDS.toInt()}s eco",
                         tint = tierColor
                     )
                 }

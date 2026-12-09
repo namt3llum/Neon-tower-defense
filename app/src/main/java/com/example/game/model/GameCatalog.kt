@@ -16,14 +16,23 @@ enum class TargetingMode(val label: String) {
     fun next(): TargetingMode = entries[(ordinal + 1) % entries.size]
 }
 
+data class TowerUpgradeTier(
+    val level: Int,
+    val tierTitle: String,
+    val combatPerk: String,
+    val visualSummary: String
+)
+
 enum class TowerType(
     val title: String,
     val shortName: String,
     val roleTag: String,
     val description: String,
+    val synergyHint: String,
     val buildCost: Int,
     val upgradeToLv2Cost: Int,
     val upgradeToLv3Cost: Int,
+    val upgradeToLv4Cost: Int,
     val baseDamage: Float,
     val baseRange: Float,
     val baseFireInterval: Float,
@@ -31,16 +40,19 @@ enum class TowerType(
     val slowFactor: Float = 1f,
     val slowDuration: Float = 0f,
     val chainCount: Int = 0,
-    val armorPiercing: Boolean = false
+    val armorPiercing: Boolean = false,
+    val supportsTargeting: Boolean = true
 ) {
     ARCHER(
         title = "Archer Spire",
         shortName = "Archer",
-        roleTag = "Rapid Precision",
-        description = "Long-range watchtower firing swift arrows to shred swarms and fast raiders.",
-        buildCost = 50,
-        upgradeToLv2Cost = 65,
-        upgradeToLv3Cost = 105,
+        roleTag = "Rapid Precision • Volley",
+        description = "Long-range watchtower evolving from a single crossbow into a twin-bolt keep and sovereign ballista.",
+        synergyHint = "+20% dmg vs Chilled (+35% at Lv.4); twin volley at Lv.3+",
+        buildCost = 60,
+        upgradeToLv2Cost = 110,
+        upgradeToLv3Cost = 220,
+        upgradeToLv4Cost = 420,
         baseDamage = 15f,
         baseRange = 0.30f,
         baseFireInterval = 0.56f
@@ -49,10 +61,12 @@ enum class TowerType(
         title = "Arcane Spire",
         shortName = "Arcane",
         roleTag = "Armor Pierce • Chain",
-        description = "Channels violet runic bolts that ignore armor and arc to a nearby second enemy.",
-        buildCost = 85,
-        upgradeToLv2Cost = 95,
-        upgradeToLv3Cost = 145,
+        description = "Channels violet runic bolts that ignore armor and arc across more enemies with every tier.",
+        synergyHint = "Ignores armor; chains up to 4 foes at Lv.4",
+        buildCost = 105,
+        upgradeToLv2Cost = 175,
+        upgradeToLv3Cost = 320,
+        upgradeToLv4Cost = 580,
         baseDamage = 26f,
         baseRange = 0.27f,
         baseFireInterval = 0.95f,
@@ -63,77 +77,153 @@ enum class TowerType(
         title = "Frost Obelisk",
         shortName = "Frost",
         roleTag = "AoE Chill • Control",
-        description = "Emits freezing pulses that slow every enemy in range, multiplying nearby tower DPS.",
-        buildCost = 75,
-        upgradeToLv2Cost = 85,
-        upgradeToLv3Cost = 125,
+        description = "Emits full-range freezing pulses that deepen slow strength and chill duration as the obelisk evolves.",
+        synergyHint = "Chills all in range; empowers Archer & Bombard hits",
+        buildCost = 90,
+        upgradeToLv2Cost = 150,
+        upgradeToLv3Cost = 280,
+        upgradeToLv4Cost = 520,
         baseDamage = 12f,
         baseRange = 0.24f,
         baseFireInterval = 1.20f,
-        splashRadius = 0.14f,
+        splashRadius = 0f,
         slowFactor = 0.62f,
         slowDuration = 2.4f,
-        armorPiercing = true
+        armorPiercing = true,
+        supportsTargeting = false
     ),
     BOMBARD(
         title = "Bombard Cannon",
         shortName = "Bombard",
-        roleTag = "Heavy Splash",
-        description = "Lobs black-powder siege shells that explode on impact, devastating clustered waves.",
-        buildCost = 110,
-        upgradeToLv2Cost = 120,
-        upgradeToLv3Cost = 175,
+        roleTag = "Heavy Splash • Siege",
+        description = "Black-powder artillery evolving into a twin siege battery and dragonfire citadel with wider blast radii.",
+        synergyHint = "+20% splash vs Chilled (+35% at Lv.4); wider AoE per tier",
+        buildCost = 135,
+        upgradeToLv2Cost = 215,
+        upgradeToLv3Cost = 380,
+        upgradeToLv4Cost = 680,
         baseDamage = 44f,
         baseRange = 0.28f,
         baseFireInterval = 1.55f,
         splashRadius = 0.115f
     );
 
+    val hasChillSynergy: Boolean
+        get() = this == ARCHER || this == BOMBARD
+
+    fun tierSpec(level: Int): TowerUpgradeTier = when (this) {
+        ARCHER -> when (level.coerceIn(1, MAX_LEVEL)) {
+            1 -> TowerUpgradeTier(1, "Watchtower", "Swift single-target arrows", "Timber parapet & recurve bow")
+            2 -> TowerUpgradeTier(2, "Marksman Bastion", "+55% DMG, faster draw", "Stone bastion & steel bow")
+            3 -> TowerUpgradeTier(3, "Twin-Bolt Keep", "Fires 2-bolt volley", "Battlemented turret & twin crossbows")
+            else -> TowerUpgradeTier(4, "Sovereign Ballista", "Royal barrage, +35% Chill dmg", "Gilded citadel spire & heavy ballista")
+        }
+
+        ARCANE -> when (level.coerceIn(1, MAX_LEVEL)) {
+            1 -> TowerUpgradeTier(1, "Apprentice Crystal", "Armor-piercing 1-chain bolt", "Slate plinth & floating crystal")
+            2 -> TowerUpgradeTier(2, "Runic Conduit", "Chains to 2 nearby foes", "Etched rune ring & 2 orbiting motes")
+            3 -> TowerUpgradeTier(3, "Archmage Sanctum", "Chains to 3 nearby foes", "Gilded sanctum & twin-spired prism")
+            else -> TowerUpgradeTier(4, "Astral Nexus", "Chains to 4 foes, astral bolts", "Celestial crown & astrolabe halo")
+        }
+
+        FROST -> when (level.coerceIn(1, MAX_LEVEL)) {
+            1 -> TowerUpgradeTier(1, "Rime Pillar", "38% AoE slow (2.4s)", "Circular ice core & 6-point spokes")
+            2 -> TowerUpgradeTier(2, "Glacier Spire", "46% AoE slow (2.6s)", "Hexagonal ice base & crystal star")
+            3 -> TowerUpgradeTier(3, "Permafrost Citadel", "53% AoE slow (2.8s)", "8-point frost fortress & ice shards")
+            else -> TowerUpgradeTier(4, "Absolute Zero Crown", "60% deep-freeze (3.2s)", "Sunburst crystal crown & twin halos")
+        }
+
+        BOMBARD -> when (level.coerceIn(1, MAX_LEVEL)) {
+            1 -> TowerUpgradeTier(1, "Iron Mortar", "Explosive siege shells", "Stone platform & single iron barrel")
+            2 -> TowerUpgradeTier(2, "Reinforced Howitzer", "Wider splash & heavier blast", "Riveted turret & brass-banded cannon")
+            3 -> TowerUpgradeTier(3, "Twin Siege Battery", "Expanded AoE bombardment", "Armored bunker & twin heavy barrels")
+            else -> TowerUpgradeTier(4, "Dragonfire Citadel", "Massive blast, +35% Chill dmg", "Gilded fortress & molten exhaust vents")
+        }
+    }
+
     fun damageAt(level: Int): Float = when (level) {
         1 -> baseDamage
         2 -> baseDamage * 1.55f
-        else -> baseDamage * 2.35f
+        3 -> baseDamage * 2.35f
+        else -> baseDamage * 3.45f
     }
 
     fun rangeAt(level: Int): Float = when (level) {
         1 -> baseRange
         2 -> baseRange * 1.10f
-        else -> baseRange * 1.22f
+        3 -> baseRange * 1.22f
+        else -> baseRange * 1.32f
     }
 
     fun fireIntervalAt(level: Int): Float = when (level) {
         1 -> baseFireInterval
         2 -> baseFireInterval * 0.88f
-        else -> baseFireInterval * 0.76f
+        3 -> baseFireInterval * 0.76f
+        else -> baseFireInterval * 0.66f
+    }
+
+    fun splashRadiusAt(level: Int): Float = when {
+        splashRadius <= 0f -> 0f
+        level == 1 -> splashRadius
+        level == 2 -> splashRadius * 1.15f
+        level == 3 -> splashRadius * 1.30f
+        else -> splashRadius * 1.48f
     }
 
     fun slowFactorAt(level: Int): Float = when {
         slowFactor >= 1f -> 1f
         level == 1 -> slowFactor
         level == 2 -> slowFactor - 0.08f
-        else -> slowFactor - 0.15f
+        level == 3 -> slowFactor - 0.15f
+        else -> slowFactor - 0.22f
+    }
+
+    fun slowDurationAt(level: Int): Float = when {
+        slowDuration <= 0f -> 0f
+        level == 1 -> slowDuration
+        level == 2 -> slowDuration + 0.15f
+        level == 3 -> slowDuration + 0.40f
+        else -> slowDuration + 0.80f
     }
 
     fun chainTargetsAt(level: Int): Int = when {
         chainCount <= 0 -> 0
         level == 1 -> chainCount
         level == 2 -> chainCount + 1
-        else -> chainCount + 2
+        level == 3 -> chainCount + 2
+        else -> chainCount + 3
+    }
+
+    fun volleyTargetsAt(level: Int): Int = when {
+        this == ARCHER && level >= 3 -> 2
+        else -> 1
+    }
+
+    fun chillBonusMultiplierAt(level: Int): Float = when {
+        !hasChillSynergy -> 1f
+        level >= 4 -> 1.35f
+        else -> ArenaMapLayout.CHILL_SYNERGY_MULTIPLIER
     }
 
     fun upgradeCostFrom(level: Int): Int? = when (level) {
         1 -> upgradeToLv2Cost
         2 -> upgradeToLv3Cost
+        3 -> upgradeToLv4Cost
         else -> null
     }
 
     fun totalInvestedAt(level: Int): Int = when (level) {
         1 -> buildCost
         2 -> buildCost + upgradeToLv2Cost
-        else -> buildCost + upgradeToLv2Cost + upgradeToLv3Cost
+        3 -> buildCost + upgradeToLv2Cost + upgradeToLv3Cost
+        else -> buildCost + upgradeToLv2Cost + upgradeToLv3Cost + upgradeToLv4Cost
     }
 
-    fun sellRefundAt(level: Int): Int = (totalInvestedAt(level) * 0.70f).toInt()
+    fun sellRefundAt(level: Int): Int = (totalInvestedAt(level) * ArenaMapLayout.SELL_REFUND_RATE).toInt()
+
+    companion object {
+        const val MAX_LEVEL: Int = 4
+    }
 }
 
 enum class TroopType(
@@ -149,83 +239,282 @@ enum class TroopType(
     val killBounty: Int,
     val castleDamage: Int,
     val sendCooldown: Float,
-    val visualRadius: Float
+    val visualRadius: Float,
+    val unlockRound: Int
 ) {
     GOBLIN_RAIDER(
         title = "Goblin Raider",
         shortName = "Goblin",
         roleTag = "Eco Swarm",
-        description = "Cheap, nimble skirmisher ideal for rapidly building passive income and swarming early lanes.",
-        cost = 20,
-        incomeBonus = 4,
+        description = "Cheap, nimble skirmisher with the best passive-income payback for steady eco scaling.",
+        cost = 25,
+        incomeBonus = 2,
         maxHp = 48f,
         speed = 0.088f,
         armor = 0f,
-        killBounty = 7,
+        killBounty = 4,
         castleDamage = 1,
-        sendCooldown = 0.45f,
-        visualRadius = 0.022f
+        sendCooldown = 1.15f,
+        visualRadius = 0.022f,
+        unlockRound = 1
     ),
     IRON_FOOTMAN(
         title = "Iron Footman",
         shortName = "Footman",
         roleTag = "Balanced • Armored",
-        description = "Disciplined vanguard soldier with iron buckler that shrugs off light arrow fire.",
-        cost = 40,
-        incomeBonus = 7,
+        description = "Disciplined vanguard soldier with iron buckler that pairs steady eco with early lane pressure.",
+        cost = 55,
+        incomeBonus = 4,
         maxHp = 105f,
         speed = 0.064f,
         armor = 4f,
-        killBounty = 12,
+        killBounty = 8,
         castleDamage = 1,
-        sendCooldown = 0.75f,
-        visualRadius = 0.026f
+        sendCooldown = 1.60f,
+        visualRadius = 0.026f,
+        unlockRound = 1
     ),
     WOLF_RIDER(
         title = "Dire Wolf Rider",
         shortName = "Wolf Rider",
         roleTag = "High Speed",
-        description = "Blistering cavalry scout that sprints past poorly placed defenses before they can reload.",
-        cost = 65,
-        incomeBonus = 10,
+        description = "Blistering cavalry scout that punishes greedy defenses; moderate eco return for high leak threat.",
+        cost = 95,
+        incomeBonus = 6,
         maxHp = 120f,
         speed = 0.112f,
         armor = 2f,
-        killBounty = 18,
+        killBounty = 13,
         castleDamage = 1,
-        sendCooldown = 1.0f,
-        visualRadius = 0.028f
+        sendCooldown = 2.10f,
+        visualRadius = 0.028f,
+        unlockRound = 2
     ),
     RUNE_GOLEM(
         title = "Rune Golem",
         shortName = "Golem",
         roleTag = "Heavy Armor",
-        description = "Ancient stone colossus resistant to arrows and shells. Demands Arcane magic to topple.",
-        cost = 110,
-        incomeBonus = 16,
+        description = "Ancient stone colossus resistant to arrows and shells. Heavy offensive spend with low eco ROI.",
+        cost = 165,
+        incomeBonus = 8,
         maxHp = 290f,
         speed = 0.046f,
         armor = 10f,
-        killBounty = 30,
+        killBounty = 22,
         castleDamage = 2,
-        sendCooldown = 1.5f,
-        visualRadius = 0.034f
+        sendCooldown = 3.00f,
+        visualRadius = 0.034f,
+        unlockRound = 3
     ),
     SIEGE_RAM(
         title = "Royal Siege Ram",
         shortName = "Siege Ram",
         roleTag = "Castle Breaker",
-        description = "Reinforced war engine that absorbs tremendous punishment and deals 4 damage to castle gates.",
-        cost = 180,
-        incomeBonus = 25,
+        description = "Expensive siege finisher that absorbs punishment and deals 4 castle damage. Built to end matches, not farm eco.",
+        cost = 280,
+        incomeBonus = 10,
         maxHp = 560f,
         speed = 0.038f,
         armor = 12f,
-        killBounty = 52,
+        killBounty = 36,
         castleDamage = 4,
-        sendCooldown = 2.4f,
-        visualRadius = 0.040f
-    )
+        sendCooldown = 4.20f,
+        visualRadius = 0.040f,
+        unlockRound = 4
+    );
+
+    fun isUnlocked(currentRound: Int): Boolean = maxOf(1, currentRound) >= unlockRound
+}
+
+data class RoundWaveSpec(
+    val roundNumber: Int,
+    val title: String,
+    val troops: List<TroopType>,
+    val hpMultiplier: Float,
+    val spawnIntervalSeconds: Float,
+    val isOvertime: Boolean = false
+)
+
+object GameCatalog {
+
+    fun summonedHpMultiplier(currentRound: Int): Float =
+        1f + (maxOf(1, currentRound) - 1) * 0.06f
+
+    fun roundWaveSpec(roundNumber: Int): RoundWaveSpec {
+        val round = roundNumber.coerceAtLeast(1)
+        return when (round) {
+            1 -> RoundWaveSpec(
+                roundNumber = 1,
+                title = "Scouting Party",
+                troops = listOf(
+                    TroopType.GOBLIN_RAIDER,
+                    TroopType.GOBLIN_RAIDER,
+                    TroopType.GOBLIN_RAIDER
+                ),
+                hpMultiplier = 1.00f,
+                spawnIntervalSeconds = 0.85f
+            )
+
+            2 -> RoundWaveSpec(
+                roundNumber = 2,
+                title = "Vanguard March",
+                troops = listOf(
+                    TroopType.GOBLIN_RAIDER,
+                    TroopType.GOBLIN_RAIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.IRON_FOOTMAN
+                ),
+                hpMultiplier = 1.06f,
+                spawnIntervalSeconds = 0.80f
+            )
+
+            3 -> RoundWaveSpec(
+                roundNumber = 3,
+                title = "Fang & Steel",
+                troops = listOf(
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER,
+                    TroopType.GOBLIN_RAIDER
+                ),
+                hpMultiplier = 1.14f,
+                spawnIntervalSeconds = 0.72f
+            )
+
+            4 -> RoundWaveSpec(
+                roundNumber = 4,
+                title = "Howling Pack",
+                troops = listOf(
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER
+                ),
+                hpMultiplier = 1.22f,
+                spawnIntervalSeconds = 0.65f
+            )
+
+            5 -> RoundWaveSpec(
+                roundNumber = 5,
+                title = "Runic Vanguard",
+                troops = listOf(
+                    TroopType.RUNE_GOLEM,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER
+                ),
+                hpMultiplier = 1.32f,
+                spawnIntervalSeconds = 0.70f
+            )
+
+            6 -> RoundWaveSpec(
+                roundNumber = 6,
+                title = "Iron Phalanx",
+                troops = listOf(
+                    TroopType.RUNE_GOLEM,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER
+                ),
+                hpMultiplier = 1.42f,
+                spawnIntervalSeconds = 0.64f
+            )
+
+            7 -> RoundWaveSpec(
+                roundNumber = 7,
+                title = "Battering Host",
+                troops = listOf(
+                    TroopType.SIEGE_RAM,
+                    TroopType.RUNE_GOLEM,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN
+                ),
+                hpMultiplier = 1.54f,
+                spawnIntervalSeconds = 0.66f
+            )
+
+            8 -> RoundWaveSpec(
+                roundNumber = 8,
+                title = "Twin Colossi",
+                troops = listOf(
+                    TroopType.RUNE_GOLEM,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.RUNE_GOLEM,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER
+                ),
+                hpMultiplier = 1.66f,
+                spawnIntervalSeconds = 0.60f
+            )
+
+            9 -> RoundWaveSpec(
+                roundNumber = 9,
+                title = "Siege Convoy",
+                troops = listOf(
+                    TroopType.SIEGE_RAM,
+                    TroopType.RUNE_GOLEM,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.RUNE_GOLEM,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN
+                ),
+                hpMultiplier = 1.80f,
+                spawnIntervalSeconds = 0.56f
+            )
+
+            10 -> RoundWaveSpec(
+                roundNumber = 10,
+                title = "Royal Onslaught",
+                troops = listOf(
+                    TroopType.SIEGE_RAM,
+                    TroopType.RUNE_GOLEM,
+                    TroopType.WOLF_RIDER,
+                    TroopType.SIEGE_RAM,
+                    TroopType.RUNE_GOLEM,
+                    TroopType.WOLF_RIDER,
+                    TroopType.IRON_FOOTMAN,
+                    TroopType.WOLF_RIDER
+                ),
+                hpMultiplier = 1.96f,
+                spawnIntervalSeconds = 0.52f
+            )
+
+            else -> {
+                val overtimeTier = round - 10
+                val ramCount = (2 + (overtimeTier / 2)).coerceAtMost(5)
+                val golemCount = (2 + ((overtimeTier + 1) / 2)).coerceAtMost(5)
+                val wolfCount = (3 + overtimeTier).coerceAtMost(6)
+                val troops = buildList {
+                    val maxGroups = maxOf(ramCount, golemCount, wolfCount)
+                    for (i in 0 until maxGroups) {
+                        if (i < ramCount) add(TroopType.SIEGE_RAM)
+                        if (i < golemCount) add(TroopType.RUNE_GOLEM)
+                        if (i < wolfCount) add(TroopType.WOLF_RIDER)
+                    }
+                    add(TroopType.IRON_FOOTMAN)
+                    add(TroopType.IRON_FOOTMAN)
+                }
+                RoundWaveSpec(
+                    roundNumber = round,
+                    title = "Overtime Surge #$overtimeTier",
+                    troops = troops,
+                    hpMultiplier = 2.00f + overtimeTier * 0.24f,
+                    spawnIntervalSeconds = (0.50f - (overtimeTier - 1) * 0.025f).coerceAtLeast(0.30f),
+                    isOvertime = true
+                )
+            }
+        }
+    }
 }
 
 enum class AiDifficulty(
@@ -248,8 +537,8 @@ enum class AiDifficulty(
         avatarRes = R.drawable.img_commander_squire_1796778058910,
         decisionIntervalSeconds = 2.6f,
         ecoPreference = 0.42f,
-        startingGold = 150,
-        startingIncome = 18,
+        startingGold = 105,
+        startingIncome = 11,
         upgradeThreshold = 0.25f
     ),
     MEDIUM(
@@ -260,20 +549,20 @@ enum class AiDifficulty(
         avatarRes = R.drawable.img_commander_knight_1796778059540,
         decisionIntervalSeconds = 1.65f,
         ecoPreference = 0.56f,
-        startingGold = 170,
-        startingIncome = 21,
+        startingGold = 115,
+        startingIncome = 12,
         upgradeThreshold = 0.48f
     ),
     HARD(
         tierLabel = "Warlord",
         commanderName = "Warlord Malakor",
         commanderTitle = "Sovereign of the Iron Spire",
-        strategySummary = "Aggressively snowballs passive income, pairs Frost with Bombard, and launches Siege Ram pushes.",
+        strategySummary = "Aggressively scales passive income, pairs Frost with Bombard, and launches Siege Ram pushes.",
         avatarRes = R.drawable.img_commander_warlord_1796778060416,
         decisionIntervalSeconds = 1.05f,
         ecoPreference = 0.68f,
-        startingGold = 195,
-        startingIncome = 24,
+        startingGold = 130,
+        startingIncome = 14,
         upgradeThreshold = 0.65f
     )
 }

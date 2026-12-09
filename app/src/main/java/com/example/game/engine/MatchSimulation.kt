@@ -4,57 +4,66 @@ import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.BattleState
 import com.example.game.model.EffectKind
+import com.example.game.model.GameCatalog
 import com.example.game.model.KingdomState
+import com.example.game.model.MatchOutcome
 import com.example.game.model.MatchSummary
+import com.example.game.model.PendingSpawn
 import com.example.game.model.ProjectileEntity
 import com.example.game.model.Side
 import com.example.game.model.TargetingMode
 import com.example.game.model.TowerEntity
 import com.example.game.model.TowerType
 import com.example.game.model.TroopEntity
-import com.example.game.model.TroopType
 import com.example.game.model.Vec2
 import com.example.game.model.VisualEffect
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
 
 /**
- * Pure Kotlin deterministic 1v1 tower defense simulation engine.
- * Handles dual-arena combat, passive Eco income payouts, neutral escalation waves,
- * armor/chain/frost/splash tower mechanics, and command validation.
+ * Pure, stateless, deterministic 1v1 tower defense simulation engine.
+ * Handles dual-arena combat, passive Eco income drop ticks, standard round waves,
+ * additional summoned attackers via clean spawn queues, armor/chain/frost/chill-synergy/splash
+ * tower mechanics, and command validation.
  */
 class MatchSimulation {
 
-    private var nextEntityId: Long = 1L
-    private fun allocId(): Long = nextEntityId++
-
     fun createInitialState(difficulty: AiDifficulty): BattleState {
-        nextEntityId = 1L
         return BattleState(
             difficulty = difficulty,
             player = KingdomState(
                 side = Side.PLAYER,
                 gold = ArenaMapLayout.PLAYER_STARTING_GOLD,
-                incomePerTick = ArenaMapLayout.PLAYER_STARTING_INCOME
+                baseIncomePerTick = ArenaMapLayout.PLAYER_STARTING_INCOME
             ),
             rival = KingdomState(
                 side = Side.RIVAL,
                 gold = difficulty.startingGold,
-                incomePerTick = difficulty.startingIncome
+                baseIncomePerTick = difficulty.startingIncome
             ),
             elapsedSeconds = 0f,
             incomeTimer = ArenaMapLayout.INCOME_TICK_SECONDS,
-            waveTimer = 12f, // First neutral wave arrives briskly at 12s to kick off action
-            waveNumber = 1
+            waveTimer = ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS,
+            currentRound = 0,
+            nextWaveSpec = GameCatalog.roundWaveSpec(1),
+            activeRoundTitle = "Prep Phase",
+            waveAlertTimer = 0f,
+            nextEntityId = 1L
         )
     }
 
     fun applyCommand(state: BattleState, command: MatchCommand): BattleState {
         if (state.isFinished) return state
 
-        return when (command) {
+        var idCursor = state.nextEntityId
+        fun allocId(): Long = idCursor++
+
+        val updatedState = when (command) {
             is MatchCommand.BuildTower -> {
                 if (command.slotIndex !in ArenaMapLayout.buildPlots.indices) return state
+                val hadTowerBefore = (if (command.side == Side.PLAYER) state.player else state.rival)
+                    .towers.containsKey(command.slotIndex)
                 updateKingdom(state, command.side) { kingdom ->
                     if (command.slotIndex in kingdom.towers) return@updateKingdom kingdom
                     if (kingdom.gold < command.towerType.buildCost) return@updateKingdom kingdom
@@ -69,7 +78,8 @@ class MatchSimulation {
                         totalTowersBuilt = kingdom.totalTowersBuilt + 1
                     )
                 }.let { updated ->
-                    if (command.side == Side.PLAYER && updated.player.towers.containsKey(command.slotIndex)) {
+                    val builtNow = !hadTowerBefore && updated.player.towers.containsKey(command.slotIndex)
+                    if (command.side == Side.PLAYER && builtNow) {
                         updated.copy(previewTowerType = null)
                     } else {
                         updated
@@ -82,10 +92,29 @@ class MatchSimulation {
                     val existing = kingdom.towers[command.slotIndex] ?: return@updateKingdom kingdom
                     val upgradeCost = existing.type.upgradeCostFrom(existing.level) ?: return@updateKingdom kingdom
                     if (kingdom.gold < upgradeCost) return@updateKingdom kingdom
-                    val upgraded = existing.copy(level = existing.level + 1)
+                    val nextLevel = existing.level + 1
+                    val tier = existing.type.tierSpec(nextLevel)
+                    val plotPos = ArenaMapLayout.buildPlots[command.slotIndex]
+                    val upgraded = existing.copy(
+                        level = nextLevel,
+                        upgradeFlash = 1f
+                    )
+                    val upgradeLabel = if (nextLevel >= TowerType.MAX_LEVEL) {
+                        "MAX • ${tier.tierTitle}"
+                    } else {
+                        "Lv.$nextLevel ${tier.tierTitle}"
+                    }
                     kingdom.copy(
                         gold = kingdom.gold - upgradeCost,
-                        towers = kingdom.towers + (command.slotIndex to upgraded)
+                        towers = kingdom.towers + (command.slotIndex to upgraded),
+                        effects = kingdom.effects + VisualEffect(
+                            id = allocId(),
+                            kind = EffectKind.TOWER_UPGRADE,
+                            position = plotPos,
+                            radius = 0.08f + nextLevel * 0.015f,
+                            label = upgradeLabel,
+                            duration = 0.95f
+                        )
                     )
                 }
             }
@@ -100,7 +129,7 @@ class MatchSimulation {
                         towers = kingdom.towers - command.slotIndex,
                         effects = kingdom.effects + VisualEffect(
                             id = allocId(),
-                            kind = EffectKind.GOLD_BOUNTY,
+                            kind = EffectKind.SELL_REFUND,
                             position = plotPos,
                             label = "+${refund}g",
                             duration = 0.75f
@@ -118,54 +147,95 @@ class MatchSimulation {
             is MatchCommand.CycleTargeting -> {
                 updateKingdom(state, command.side) { kingdom ->
                     val existing = kingdom.towers[command.slotIndex] ?: return@updateKingdom kingdom
+                    if (!existing.type.supportsTargeting) return@updateKingdom kingdom
                     kingdom.copy(
-                        towers = kingdom.towers + (command.slotIndex to existing.copy(targetingMode = existing.targetingMode.next()))
+                        towers = kingdom.towers + (
+                            command.slotIndex to existing.copy(
+                                targetingMode = existing.targetingMode.next()
+                            )
+                            )
                     )
                 }
             }
 
-            is MatchCommand.SummonTroop -> {
-                val sender = if (command.side == Side.PLAYER) state.player else state.rival
-                val cooldown = sender.troopCooldowns[command.troopType] ?: 0f
-                if (sender.gold < command.troopType.cost || cooldown > 0f) return state
+            is MatchCommand.SummonTroop -> handleSummonTroop(state, command, ::allocId)
+        }
 
-                val newIncome = sender.incomePerTick + command.troopType.incomeBonus
-                val updatedSender = sender.copy(
-                    gold = sender.gold - command.troopType.cost,
-                    incomePerTick = newIncome,
-                    peakIncome = max(sender.peakIncome, newIncome),
-                    totalTroopsSent = sender.totalTroopsSent + 1,
-                    troopCooldowns = sender.troopCooldowns + (command.troopType to command.troopType.sendCooldown),
-                    effects = sender.effects + VisualEffect(
-                        id = allocId(),
-                        kind = EffectKind.ECO_GAIN,
-                        position = Vec2(0.84f, 0.42f),
-                        label = "+${command.troopType.incomeBonus} Eco",
-                        duration = 0.85f
-                    )
-                )
+        return if (idCursor != updatedState.nextEntityId) {
+            updatedState.copy(nextEntityId = idCursor)
+        } else {
+            updatedState
+        }
+    }
 
-                val spawnedTroop = TroopEntity(
-                    id = allocId(),
-                    type = command.troopType,
-                    progress = 0f,
-                    hp = command.troopType.maxHp,
-                    maxHp = command.troopType.maxHp,
-                    isNeutralWave = false
-                )
+    private fun handleSummonTroop(
+        state: BattleState,
+        command: MatchCommand.SummonTroop,
+        allocId: () -> Long
+    ): BattleState {
+        if (!command.troopType.isUnlocked(state.currentRound)) return state
 
-                if (command.side == Side.PLAYER) {
-                    state.copy(
-                        player = updatedSender,
-                        rival = state.rival.copy(troops = state.rival.troops + spawnedTroop)
-                    )
-                } else {
-                    state.copy(
-                        rival = updatedSender,
-                        player = state.player.copy(troops = state.player.troops + spawnedTroop)
-                    )
-                }
-            }
+        val sender = if (command.side == Side.PLAYER) state.player else state.rival
+        val target = if (command.side == Side.PLAYER) state.rival else state.player
+        val cooldown = sender.troopCooldowns[command.troopType] ?: 0f
+        if (sender.gold < command.troopType.cost || cooldown > 0f) return state
+
+        val maxBonus = (ArenaMapLayout.MAX_PASSIVE_INCOME - sender.baseIncomePerTick).coerceAtLeast(0)
+        val newSummonedBonus = (sender.summonedIncomeBonus + command.troopType.incomeBonus).coerceAtMost(maxBonus)
+        val actualEcoGain = newSummonedBonus - sender.summonedIncomeBonus
+        val newIncome = (sender.baseIncomePerTick + newSummonedBonus).coerceAtMost(ArenaMapLayout.MAX_PASSIVE_INCOME)
+        val ecoEffects = if (actualEcoGain > 0) {
+            sender.effects + VisualEffect(
+                id = allocId(),
+                kind = EffectKind.ECO_GAIN,
+                position = Vec2(0.84f, 0.42f),
+                label = "+$actualEcoGain Eco",
+                duration = 0.85f
+            )
+        } else {
+            sender.effects
+        }
+        val updatedSender = sender.copy(
+            gold = sender.gold - command.troopType.cost,
+            summonedIncomeBonus = newSummonedBonus,
+            peakIncome = max(sender.peakIncome, newIncome),
+            totalTroopsSent = sender.totalTroopsSent + 1,
+            troopCooldowns = sender.troopCooldowns + (command.troopType to command.troopType.sendCooldown),
+            effects = ecoEffects
+        )
+
+        val hpMultiplier = GameCatalog.summonedHpMultiplier(state.currentRound)
+        val hasQueuedSummon = target.pendingSpawns.any { !it.isNeutralWave }
+        val hasTroopAtGate = target.troops.any { it.progress < 0.03f }
+
+        val updatedTarget = if (!hasQueuedSummon && !hasTroopAtGate) {
+            val scaledHp = command.troopType.maxHp * hpMultiplier
+            val spawnedTroop = TroopEntity(
+                id = allocId(),
+                type = command.troopType,
+                progress = 0f,
+                hp = scaledHp,
+                maxHp = scaledHp,
+                isNeutralWave = false
+            )
+            target.copy(troops = target.troops + spawnedTroop)
+        } else {
+            val lastSummonDelay = target.pendingSpawns
+                .filter { !it.isNeutralWave }
+                .maxOfOrNull { it.delayRemaining } ?: 0f
+            val pending = PendingSpawn(
+                troopType = command.troopType,
+                delayRemaining = lastSummonDelay + ArenaMapLayout.SUMMON_MIN_SPAWN_SPACING_SECONDS,
+                isNeutralWave = false,
+                hpMultiplier = hpMultiplier
+            )
+            target.copy(pendingSpawns = target.pendingSpawns + pending)
+        }
+
+        return if (command.side == Side.PLAYER) {
+            state.copy(player = updatedSender, rival = updatedTarget)
+        } else {
+            state.copy(rival = updatedSender, player = updatedTarget)
         }
     }
 
@@ -176,58 +246,70 @@ class MatchSimulation {
     ): BattleState {
         if (state.isFinished || state.isPaused) return state
 
-        val dt = (rawDtSeconds.coerceIn(0f, 0.05f)) * state.speedMultiplier
-        if (dt <= 0f) return state
+        val subDt = rawDtSeconds.coerceIn(0f, 0.05f)
+        if (subDt <= 0f) return state
 
-        var current = state.copy(elapsedSeconds = state.elapsedSeconds + dt)
+        val subSteps = state.speedMultiplier.coerceAtLeast(1)
+        var current = state
+        repeat(subSteps) {
+            if (current.isFinished) return current
+            current = stepSingle(current, subDt, opponentController)
+        }
+        return current
+    }
 
-        // 1. Income payout tick (every 6 seconds)
+    private fun stepSingle(
+        state: BattleState,
+        dt: Float,
+        opponentController: OpponentController?
+    ): BattleState {
+        var idCursor = state.nextEntityId
+        fun allocId(): Long = idCursor++
+
+        var current = state.copy(
+            elapsedSeconds = state.elapsedSeconds + dt,
+            waveAlertTimer = (state.waveAlertTimer - dt).coerceAtLeast(0f)
+        )
+
+        // 1. Passive income drop interval tick (every 6 seconds)
         var nextIncomeTimer = current.incomeTimer - dt
         if (nextIncomeTimer <= 0f) {
             nextIncomeTimer += ArenaMapLayout.INCOME_TICK_SECONDS
             current = current.copy(
-                player = applyIncomePayout(current.player),
-                rival = applyIncomePayout(current.rival),
+                player = applyIncomePayout(current.player, ::allocId),
+                rival = applyIncomePayout(current.rival, ::allocId),
                 incomeTimer = nextIncomeTimer
             )
         } else {
             current = current.copy(incomeTimer = nextIncomeTimer)
         }
 
-        // 2. Escalating neutral mercenary waves (every 20 seconds, mirrored identically on both lanes)
+        // 2. Standard mirrored round waves (prep delay 8s, then every 20s)
         var nextWaveTimer = current.waveTimer - dt
         if (nextWaveTimer <= 0f) {
-            nextWaveTimer += ArenaMapLayout.NEUTRAL_WAVE_SECONDS
-            val waveTroops = buildNeutralWave(current.waveNumber)
-            val playerWave = waveTroops.mapIndexed { idx, type ->
-                TroopEntity(
-                    id = allocId(),
-                    type = type,
-                    progress = (-idx * 0.032f).coerceAtLeast(-0.15f),
-                    hp = type.maxHp * neutralWaveHpScale(current.waveNumber),
-                    maxHp = type.maxHp * neutralWaveHpScale(current.waveNumber),
-                    isNeutralWave = true
-                )
-            }
-            val rivalWave = waveTroops.mapIndexed { idx, type ->
-                TroopEntity(
-                    id = allocId(),
-                    type = type,
-                    progress = (-idx * 0.032f).coerceAtLeast(-0.15f),
-                    hp = type.maxHp * neutralWaveHpScale(current.waveNumber),
-                    maxHp = type.maxHp * neutralWaveHpScale(current.waveNumber),
-                    isNeutralWave = true
-                )
-            }
+            nextWaveTimer += ArenaMapLayout.WAVE_INTERVAL_SECONDS
+            val launchedRound = current.currentRound + 1
+            val waveSpec = GameCatalog.roundWaveSpec(launchedRound)
+            val upcomingSpec = GameCatalog.roundWaveSpec(launchedRound + 1)
+
+            val nextPlayerWithWave = enqueueRoundWave(current.player, waveSpec, ::allocId)
+            val nextRivalWithWave = enqueueRoundWave(current.rival, waveSpec, ::allocId)
+
             current = current.copy(
-                player = current.player.copy(troops = current.player.troops + playerWave),
-                rival = current.rival.copy(troops = current.rival.troops + rivalWave),
+                player = nextPlayerWithWave,
+                rival = nextRivalWithWave,
                 waveTimer = nextWaveTimer,
-                waveNumber = current.waveNumber + 1
+                currentRound = launchedRound,
+                nextWaveSpec = upcomingSpec,
+                activeRoundTitle = waveSpec.title,
+                waveAlertTimer = 3.0f
             )
         } else {
             current = current.copy(waveTimer = nextWaveTimer)
         }
+
+        // Persist entity IDs allocated before applying AI commands
+        current = current.copy(nextEntityId = idCursor)
 
         // 3. Opponent AI commands
         val opponentCommands = opponentController?.decideCommands(current, dt).orEmpty()
@@ -235,26 +317,48 @@ class MatchSimulation {
             current = applyCommand(current, cmd)
         }
 
+        // Resume entity ID cursor after AI commands
+        idCursor = current.nextEntityId
+
         // 4. Advance both arenas independently
-        val nextPlayer = stepKingdom(current.player, dt)
-        val nextRival = stepKingdom(current.rival, dt)
+        val playerResult = stepKingdom(current.player, dt, ::allocId)
+        val rivalResult = stepKingdom(current.rival, dt, ::allocId)
+        val nextPlayer = playerResult.kingdom
+        val nextRival = rivalResult.kingdom
 
-        current = current.copy(player = nextPlayer, rival = nextRival)
+        current = current.copy(
+            player = nextPlayer,
+            rival = nextRival,
+            nextEntityId = idCursor
+        )
 
-        // 5. Check win/loss condition
-        if (nextRival.castleHp <= 0 || nextPlayer.castleHp <= 0) {
-            val playerWon = nextRival.castleHp <= 0 && nextPlayer.castleHp > 0 ||
-                (nextRival.castleHp <= 0 && nextPlayer.castleHp <= 0 && nextPlayer.castleHp >= nextRival.castleHp)
+        // 5. Check win/loss/draw condition using un-clamped HP overkill tie-break
+        if (rivalResult.unclampedCastleHp <= 0 || playerResult.unclampedCastleHp <= 0) {
+            val outcome = when {
+                rivalResult.unclampedCastleHp <= 0 && playerResult.unclampedCastleHp > 0 ->
+                    MatchOutcome.VICTORY
+                playerResult.unclampedCastleHp <= 0 && rivalResult.unclampedCastleHp > 0 ->
+                    MatchOutcome.DEFEAT
+                playerResult.unclampedCastleHp > rivalResult.unclampedCastleHp ->
+                    MatchOutcome.VICTORY
+                rivalResult.unclampedCastleHp > playerResult.unclampedCastleHp ->
+                    MatchOutcome.DEFEAT
+                else -> MatchOutcome.DRAW
+            }
             current = current.copy(
                 matchSummary = MatchSummary(
                     difficulty = current.difficulty,
-                    isVictory = playerWon,
+                    outcome = outcome,
                     durationSeconds = current.elapsedSeconds.toInt(),
+                    roundsReached = maxOf(1, current.currentRound),
                     playerRemainingHp = nextPlayer.castleHp.coerceAtLeast(0),
                     rivalRemainingHp = nextRival.castleHp.coerceAtLeast(0),
                     playerPeakIncome = nextPlayer.peakIncome,
                     playerTroopsSent = nextPlayer.totalTroopsSent,
-                    playerTowersBuilt = nextPlayer.totalTowersBuilt
+                    playerTowersBuilt = nextPlayer.totalTowersBuilt,
+                    playerPassiveGold = nextPlayer.totalPassiveGoldEarned,
+                    playerBountyGold = nextPlayer.totalBountyGoldEarned,
+                    playerTroopsKilled = nextPlayer.totalTroopsKilled
                 )
             )
         }
@@ -262,40 +366,68 @@ class MatchSimulation {
         return current
     }
 
-    private fun applyIncomePayout(kingdom: KingdomState): KingdomState {
+    private fun enqueueRoundWave(
+        kingdom: KingdomState,
+        waveSpec: com.example.game.model.RoundWaveSpec,
+        allocId: () -> Long
+    ): KingdomState {
+        if (waveSpec.troops.isEmpty()) return kingdom
+
+        val firstType = waveSpec.troops.first()
+        val firstHp = firstType.maxHp * waveSpec.hpMultiplier
+        val vanguard = TroopEntity(
+            id = allocId(),
+            type = firstType,
+            progress = 0f,
+            hp = firstHp,
+            maxHp = firstHp,
+            isNeutralWave = true
+        )
+
+        val queuedRest = waveSpec.troops.drop(1).mapIndexed { idx, troopType ->
+            PendingSpawn(
+                troopType = troopType,
+                delayRemaining = (idx + 1) * waveSpec.spawnIntervalSeconds,
+                isNeutralWave = true,
+                hpMultiplier = waveSpec.hpMultiplier
+            )
+        }
+
         return kingdom.copy(
-            gold = kingdom.gold + kingdom.incomePerTick,
+            troops = kingdom.troops + vanguard,
+            pendingSpawns = kingdom.pendingSpawns + queuedRest
+        )
+    }
+
+    private fun applyIncomePayout(
+        kingdom: KingdomState,
+        allocId: () -> Long
+    ): KingdomState {
+        val payout = kingdom.incomePerTick
+        return kingdom.copy(
+            gold = kingdom.gold + payout,
+            totalPassiveGoldEarned = kingdom.totalPassiveGoldEarned + payout,
             incomeFlash = 1f,
             effects = kingdom.effects + VisualEffect(
                 id = allocId(),
-                kind = EffectKind.GOLD_BOUNTY,
-                position = Vec2(0.90f, 0.36f),
-                label = "+${kingdom.incomePerTick}g",
+                kind = EffectKind.INCOME_PAYOUT,
+                position = Vec2(0.88f, 0.34f),
+                label = "+${payout}g",
                 duration = 0.95f
             )
         )
     }
 
-    private fun neutralWaveHpScale(waveNumber: Int): Float {
-        return 1f + ((waveNumber - 1).coerceAtLeast(0) * 0.08f)
-    }
+    private data class KingdomStepResult(
+        val kingdom: KingdomState,
+        val unclampedCastleHp: Int
+    )
 
-    private fun buildNeutralWave(waveNumber: Int): List<TroopType> = when (waveNumber) {
-        1 -> listOf(TroopType.GOBLIN_RAIDER, TroopType.GOBLIN_RAIDER)
-        2 -> listOf(TroopType.GOBLIN_RAIDER, TroopType.GOBLIN_RAIDER, TroopType.IRON_FOOTMAN)
-        3 -> listOf(TroopType.IRON_FOOTMAN, TroopType.IRON_FOOTMAN, TroopType.WOLF_RIDER)
-        4 -> listOf(TroopType.WOLF_RIDER, TroopType.WOLF_RIDER, TroopType.IRON_FOOTMAN, TroopType.IRON_FOOTMAN)
-        5 -> listOf(TroopType.RUNE_GOLEM, TroopType.IRON_FOOTMAN, TroopType.WOLF_RIDER)
-        else -> listOf(
-            TroopType.RUNE_GOLEM,
-            TroopType.WOLF_RIDER,
-            TroopType.WOLF_RIDER,
-            TroopType.IRON_FOOTMAN,
-            if (waveNumber >= 8) TroopType.SIEGE_RAM else TroopType.GOBLIN_RAIDER
-        )
-    }
-
-    private fun stepKingdom(kingdom: KingdomState, dt: Float): KingdomState {
+    private fun stepKingdom(
+        kingdom: KingdomState,
+        dt: Float,
+        allocId: () -> Long
+    ): KingdomStepResult {
         val effects = kingdom.effects
             .map { it.copy(age = it.age + dt) }
             .filter { it.age < it.duration }
@@ -306,10 +438,35 @@ class MatchSimulation {
             .mapValues { (_, cd) -> (cd - dt).coerceAtLeast(0f) }
             .filterValues { it > 0f }
 
-        var castleHp = kingdom.castleHp
+        var unclampedCastleHp = kingdom.castleHp
         var castleHitFlash = (kingdom.castleHitFlash - dt * 2.5f).coerceAtLeast(0f)
         val incomeFlash = (kingdom.incomeFlash - dt * 1.8f).coerceAtLeast(0f)
         var gold = kingdom.gold
+        var totalBountyGold = kingdom.totalBountyGoldEarned
+        var totalTroopsKilled = kingdom.totalTroopsKilled
+
+        // 0. Process pending spawn queue cleanly into active troops
+        val remainingPending = mutableListOf<PendingSpawn>()
+        val newlySpawnedTroops = mutableListOf<TroopEntity>()
+        for (pending in kingdom.pendingSpawns) {
+            val nextDelay = pending.delayRemaining - dt
+            if (nextDelay <= 0f) {
+                val scaledHp = pending.troopType.maxHp * pending.hpMultiplier
+                val initialProgress = (-nextDelay * pending.troopType.speed).coerceIn(0f, 0.04f)
+                newlySpawnedTroops.add(
+                    TroopEntity(
+                        id = allocId(),
+                        type = pending.troopType,
+                        progress = initialProgress,
+                        hp = scaledHp,
+                        maxHp = scaledHp,
+                        isNeutralWave = pending.isNeutralWave
+                    )
+                )
+            } else {
+                remainingPending.add(pending.copy(delayRemaining = nextDelay))
+            }
+        }
 
         // 1. Move troops along path & resolve castle breaches
         val activeTroops = mutableListOf<TroopEntity>()
@@ -320,7 +477,7 @@ class MatchSimulation {
             val nextHitFlash = (troop.hitFlashTimer - dt * 4f).coerceAtLeast(0f)
 
             if (nextProgress >= 1f) {
-                castleHp = (castleHp - troop.type.castleDamage).coerceAtLeast(0)
+                unclampedCastleHp -= troop.type.castleDamage
                 castleHitFlash = 1f
                 effects.add(
                     VisualEffect(
@@ -344,42 +501,74 @@ class MatchSimulation {
                 )
             }
         }
+        activeTroops.addAll(newlySpawnedTroops)
 
         // Mutable map for quick troop damage application
         val troopMap = activeTroops.associateBy { it.id }.toMutableMap()
         val deadTroopIds = mutableSetOf<Long>()
+        val towerKillsGained = mutableMapOf<Int, Int>()
 
         fun applyDamageToTroop(
             troopId: Long,
             rawDamage: Float,
             armorPiercing: Boolean,
+            sourceTowerType: TowerType,
+            sourceSlotIndex: Int,
+            sourceTowerLevel: Int = 1,
             slowFactor: Float = 1f,
             slowDuration: Float = 0f
         ) {
             val t = troopMap[troopId] ?: return
             if (troopId in deadTroopIds) return
-            val effectiveDamage = if (armorPiercing) {
-                rawDamage
+
+            val chillMultiplier = if (t.isSlowed && sourceTowerType.hasChillSynergy) {
+                sourceTowerType.chillBonusMultiplierAt(sourceTowerLevel)
             } else {
-                max(rawDamage - t.type.armor, rawDamage * 0.25f)
+                1f
             }
+            val boostedDamage = rawDamage * chillMultiplier
+            val effectiveDamage = if (armorPiercing) {
+                boostedDamage
+            } else {
+                max(boostedDamage - t.type.armor, boostedDamage * 0.25f)
+            }
+
             val nextHp = t.hp - effectiveDamage
             if (nextHp <= 0f) {
                 deadTroopIds.add(troopId)
                 troopMap.remove(troopId)
                 gold += t.type.killBounty
+                totalBountyGold += t.type.killBounty
+                totalTroopsKilled += 1
+                towerKillsGained[sourceSlotIndex] = (towerKillsGained[sourceSlotIndex] ?: 0) + 1
                 effects.add(
                     VisualEffect(
                         id = allocId(),
-                        kind = EffectKind.GOLD_BOUNTY,
+                        kind = EffectKind.KILL_BOUNTY,
                         position = t.position,
                         label = "+${t.type.killBounty}g",
                         duration = 0.7f
                     )
                 )
             } else {
-                val appliedSlow = if (slowDuration > 0f && slowFactor < t.slowFactor) slowFactor else t.slowFactor
-                val appliedSlowTimer = if (slowDuration > 0f) max(t.slowTimer, slowDuration) else t.slowTimer
+                var appliedSlow = t.slowFactor
+                var appliedSlowTimer = t.slowTimer
+                if (slowDuration > 0f && slowFactor < 0.99f) {
+                    when {
+                        t.slowTimer <= 0f -> {
+                            appliedSlow = slowFactor
+                            appliedSlowTimer = slowDuration
+                        }
+                        slowFactor < t.slowFactor - 0.001f -> {
+                            appliedSlow = slowFactor
+                            appliedSlowTimer = max(t.slowTimer, slowDuration)
+                        }
+                        abs(slowFactor - t.slowFactor) <= 0.001f -> {
+                            appliedSlowTimer = max(t.slowTimer, slowDuration)
+                        }
+                        // Weaker slow must not extend a stronger slow's remaining duration
+                    }
+                }
                 troopMap[troopId] = t.copy(
                     hp = nextHp,
                     hitFlashTimer = 1f,
@@ -405,7 +594,14 @@ class MatchSimulation {
                             it.progress >= 0f && it.position.distanceTo(targetPos) <= proj.splashRadius
                         }
                         for (t in allTargets) {
-                            applyDamageToTroop(t.id, proj.damage, proj.armorPiercing)
+                            applyDamageToTroop(
+                                troopId = t.id,
+                                rawDamage = proj.damage,
+                                armorPiercing = proj.armorPiercing,
+                                sourceTowerType = proj.sourceTowerType,
+                                sourceSlotIndex = proj.sourceSlotIndex,
+                                sourceTowerLevel = proj.towerLevel
+                            )
                         }
                         effects.add(
                             VisualEffect(
@@ -413,45 +609,63 @@ class MatchSimulation {
                                 kind = EffectKind.BOMBARD_BLAST,
                                 position = targetPos,
                                 radius = proj.splashRadius,
-                                duration = 0.38f
+                                duration = if (proj.towerLevel >= 4) 0.46f else 0.38f
                             )
                         )
                     }
 
                     TowerType.ARCANE -> {
                         if (targetTroop != null) {
-                            applyDamageToTroop(targetTroop.id, proj.damage, armorPiercing = true)
-                        }
-                        effects.add(
-                            VisualEffect(
-                                id = allocId(),
-                                kind = EffectKind.ARROW_HIT,
-                                position = targetPos,
-                                radius = 0.032f,
-                                duration = 0.22f
+                            applyDamageToTroop(
+                                troopId = targetTroop.id,
+                                rawDamage = proj.damage,
+                                armorPiercing = true,
+                                sourceTowerType = proj.sourceTowerType,
+                                sourceSlotIndex = proj.sourceSlotIndex,
+                                sourceTowerLevel = proj.towerLevel
                             )
-                        )
-                        // Chain lightning bounces
-                        var lastPos = targetPos
-                        val hitIds = mutableSetOf(proj.targetTroopId)
-                        repeat(proj.chainCount) {
-                            val nextBounce = troopMap.values
-                                .filter { it.id !in hitIds && it.progress >= 0f && it.position.distanceTo(lastPos) <= 0.17f }
-                                .minByOrNull { it.position.distanceTo(lastPos) }
-                            if (nextBounce != null) {
-                                hitIds.add(nextBounce.id)
-                                val bouncePos = nextBounce.position
-                                applyDamageToTroop(nextBounce.id, proj.damage * 0.65f, armorPiercing = true)
-                                effects.add(
-                                    VisualEffect(
-                                        id = allocId(),
-                                        kind = EffectKind.ARCANE_CHAIN,
-                                        position = lastPos,
-                                        secondaryPosition = bouncePos,
-                                        duration = 0.24f
-                                    )
+                            effects.add(
+                                VisualEffect(
+                                    id = allocId(),
+                                    kind = EffectKind.ARROW_HIT,
+                                    position = targetPos,
+                                    radius = 0.030f + proj.towerLevel * 0.004f,
+                                    duration = 0.22f
                                 )
-                                lastPos = bouncePos
+                            )
+                            // Chain lightning bounces only when primary target was alive on impact
+                            var lastPos = targetPos
+                            val hitIds = mutableSetOf(proj.targetTroopId)
+                            repeat(proj.chainCount) {
+                                val nextBounce = troopMap.values
+                                    .filter {
+                                        it.id !in hitIds &&
+                                            it.progress >= 0f &&
+                                            it.position.distanceTo(lastPos) <= 0.17f
+                                    }
+                                    .minByOrNull { it.position.distanceTo(lastPos) }
+                                if (nextBounce != null) {
+                                    hitIds.add(nextBounce.id)
+                                    val bouncePos = nextBounce.position
+                                    applyDamageToTroop(
+                                        troopId = nextBounce.id,
+                                        rawDamage = proj.damage * 0.65f,
+                                        armorPiercing = true,
+                                        sourceTowerType = proj.sourceTowerType,
+                                        sourceSlotIndex = proj.sourceSlotIndex,
+                                        sourceTowerLevel = proj.towerLevel
+                                    )
+                                    effects.add(
+                                        VisualEffect(
+                                            id = allocId(),
+                                            kind = EffectKind.ARCANE_CHAIN,
+                                            position = lastPos,
+                                            secondaryPosition = bouncePos,
+                                            duration = 0.24f
+                                        )
+                                    )
+                                    lastPos = bouncePos
+                                }
                             }
                         }
                     }
@@ -459,22 +673,25 @@ class MatchSimulation {
                     else -> {
                         if (targetTroop != null) {
                             applyDamageToTroop(
-                                targetTroop.id,
-                                proj.damage,
-                                proj.armorPiercing,
-                                proj.slowFactor,
-                                proj.slowDuration
+                                troopId = targetTroop.id,
+                                rawDamage = proj.damage,
+                                armorPiercing = proj.armorPiercing,
+                                sourceTowerType = proj.sourceTowerType,
+                                sourceSlotIndex = proj.sourceSlotIndex,
+                                sourceTowerLevel = proj.towerLevel,
+                                slowFactor = proj.slowFactor,
+                                slowDuration = proj.slowDuration
+                            )
+                            effects.add(
+                                VisualEffect(
+                                    id = allocId(),
+                                    kind = EffectKind.ARROW_HIT,
+                                    position = targetPos,
+                                    radius = 0.022f + proj.towerLevel * 0.004f,
+                                    duration = 0.18f
+                                )
                             )
                         }
-                        effects.add(
-                            VisualEffect(
-                                id = allocId(),
-                                kind = EffectKind.ARROW_HIT,
-                                position = targetPos,
-                                radius = 0.025f,
-                                duration = 0.18f
-                            )
-                        )
                     }
                 }
             } else {
@@ -496,24 +713,37 @@ class MatchSimulation {
         val updatedTowers = mutableMapOf<Int, TowerEntity>()
         for ((slotIdx, tower) in kingdom.towers) {
             val plotPos = ArenaMapLayout.buildPlots[slotIdx]
-            val nextCd = (tower.cooldownRemaining - dt).coerceAtLeast(0f)
+            val wasCoolingDown = tower.cooldownRemaining > 0f
+            val rawNextCd = tower.cooldownRemaining - dt
+            val clampedNextCd = rawNextCd.coerceAtLeast(0f)
             val nextPulse = (tower.firePulse - dt * 4.5f).coerceAtLeast(0f)
+            val nextUpgradeFlash = (tower.upgradeFlash - dt * 1.6f).coerceAtLeast(0f)
             val range = tower.type.rangeAt(tower.level)
 
             val inRange = troopMap.values.filter {
                 it.progress >= 0f && it.position.distanceTo(plotPos) <= range
             }
 
-            if (nextCd <= 0f && inRange.isNotEmpty()) {
+            if (rawNextCd <= 0f && inRange.isNotEmpty()) {
+                val fireInterval = tower.type.fireIntervalAt(tower.level)
+                val nextCooldownAfterShot = if (wasCoolingDown) {
+                    (fireInterval + rawNextCd).coerceAtLeast(0f)
+                } else {
+                    fireInterval
+                }
+
                 if (tower.type == TowerType.FROST) {
                     val dmg = tower.type.damageAt(tower.level)
                     val slow = tower.type.slowFactorAt(tower.level)
-                    val dur = tower.type.slowDuration
+                    val dur = tower.type.slowDurationAt(tower.level)
                     for (t in inRange) {
                         applyDamageToTroop(
                             troopId = t.id,
                             rawDamage = dmg,
                             armorPiercing = true,
+                            sourceTowerType = TowerType.FROST,
+                            sourceSlotIndex = slotIdx,
+                            sourceTowerLevel = tower.level,
                             slowFactor = slow,
                             slowDuration = dur
                         )
@@ -524,67 +754,132 @@ class MatchSimulation {
                             kind = EffectKind.FROST_NOVA,
                             position = plotPos,
                             radius = range,
-                            duration = 0.42f
+                            duration = if (tower.level >= 4) 0.50f else 0.42f
                         )
                     )
                     updatedTowers[slotIdx] = tower.copy(
-                        cooldownRemaining = tower.type.fireIntervalAt(tower.level),
-                        firePulse = 1f
+                        cooldownRemaining = nextCooldownAfterShot,
+                        firePulse = 1f,
+                        upgradeFlash = nextUpgradeFlash
                     )
                 } else {
                     val target = selectTarget(inRange, tower.targetingMode)
                     val targetPos = target.position
                     val angle = atan2(targetPos.y - plotPos.y, targetPos.x - plotPos.x)
                     val projSpeed = when (tower.type) {
-                        TowerType.ARCHER -> 0.92f
-                        TowerType.ARCANE -> 1.05f
-                        TowerType.BOMBARD -> 0.62f
+                        TowerType.ARCHER -> 0.92f + (tower.level - 1) * 0.06f
+                        TowerType.ARCANE -> 1.05f + (tower.level - 1) * 0.05f
+                        TowerType.BOMBARD -> 0.62f + (tower.level - 1) * 0.03f
                         TowerType.FROST -> 0.80f
                     }
+                    val baseDamage = tower.type.damageAt(tower.level)
+                    val splashRadius = tower.type.splashRadiusAt(tower.level)
+                    val slowFactor = tower.type.slowFactorAt(tower.level)
+                    val slowDuration = tower.type.slowDurationAt(tower.level)
+                    val chainCount = tower.type.chainTargetsAt(tower.level)
+
                     survivingProjectiles.add(
                         ProjectileEntity(
                             id = allocId(),
                             sourceTowerType = tower.type,
+                            sourceSlotIndex = slotIdx,
+                            towerLevel = tower.level,
                             from = plotPos,
                             current = plotPos,
                             targetTroopId = target.id,
                             lastKnownTargetPos = targetPos,
-                            damage = tower.type.damageAt(tower.level),
+                            damage = baseDamage,
                             speed = projSpeed,
-                            splashRadius = tower.type.splashRadius,
-                            slowFactor = tower.type.slowFactorAt(tower.level),
-                            slowDuration = tower.type.slowDuration,
-                            chainCount = tower.type.chainTargetsAt(tower.level),
+                            splashRadius = splashRadius,
+                            slowFactor = slowFactor,
+                            slowDuration = slowDuration,
+                            chainCount = chainCount,
                             armorPiercing = tower.type.armorPiercing
                         )
                     )
+
+                    // Archer Lv.3 (Twin-Bolt Keep) and Lv.4 (Sovereign Ballista) fire a secondary volley bolt
+                    if (tower.type.volleyTargetsAt(tower.level) > 1) {
+                        val remainingTargets = inRange.filter { it.id != target.id }
+                        val secondaryTarget = if (remainingTargets.isNotEmpty()) {
+                            selectTarget(remainingTargets, tower.targetingMode)
+                        } else {
+                            target
+                        }
+                        val secondaryDamageScale = when {
+                            secondaryTarget.id != target.id && tower.level >= 4 -> 0.80f
+                            secondaryTarget.id != target.id -> 0.65f
+                            tower.level >= 4 -> 0.45f
+                            else -> 0.35f
+                        }
+                        // Slight lateral offset from tower turret so twin bolts read distinctly in flight
+                        val perpX = -kotlin.math.sin(angle) * 0.014f
+                        val perpY = kotlin.math.cos(angle) * 0.014f
+                        val twinStart = Vec2(plotPos.x + perpX, plotPos.y + perpY)
+                        survivingProjectiles.add(
+                            ProjectileEntity(
+                                id = allocId(),
+                                sourceTowerType = tower.type,
+                                sourceSlotIndex = slotIdx,
+                                towerLevel = tower.level,
+                                from = twinStart,
+                                current = twinStart,
+                                targetTroopId = secondaryTarget.id,
+                                lastKnownTargetPos = secondaryTarget.position,
+                                damage = baseDamage * secondaryDamageScale,
+                                speed = projSpeed * 0.94f,
+                                splashRadius = splashRadius,
+                                slowFactor = slowFactor,
+                                slowDuration = slowDuration,
+                                chainCount = chainCount,
+                                armorPiercing = tower.type.armorPiercing
+                            )
+                        )
+                    }
+
                     updatedTowers[slotIdx] = tower.copy(
-                        cooldownRemaining = tower.type.fireIntervalAt(tower.level),
+                        cooldownRemaining = nextCooldownAfterShot,
                         aimAngleRadians = angle,
-                        firePulse = 1f
+                        firePulse = 1f,
+                        upgradeFlash = nextUpgradeFlash
                     )
                 }
             } else {
                 updatedTowers[slotIdx] = tower.copy(
-                    cooldownRemaining = nextCd,
-                    firePulse = nextPulse
+                    cooldownRemaining = clampedNextCd,
+                    firePulse = nextPulse,
+                    upgradeFlash = nextUpgradeFlash
                 )
+            }
+        }
+
+        // Apply accumulated kill credits to surviving towers
+        if (towerKillsGained.isNotEmpty()) {
+            for ((slotIdx, kills) in towerKillsGained) {
+                val tower = updatedTowers[slotIdx] ?: continue
+                updatedTowers[slotIdx] = tower.copy(totalKills = tower.totalKills + kills)
             }
         }
 
         // Preserve stable ordering by progress so front-most troops draw cleanly on top
         val finalTroops = troopMap.values.sortedBy { it.progress }
 
-        return kingdom.copy(
-            gold = gold,
-            castleHp = castleHp,
-            castleHitFlash = castleHitFlash,
-            incomeFlash = incomeFlash,
-            towers = updatedTowers,
-            troops = finalTroops,
-            projectiles = survivingProjectiles,
-            effects = effects,
-            troopCooldowns = nextCooldowns
+        return KingdomStepResult(
+            kingdom = kingdom.copy(
+                gold = gold,
+                castleHp = unclampedCastleHp.coerceAtLeast(0),
+                castleHitFlash = castleHitFlash,
+                incomeFlash = incomeFlash,
+                towers = updatedTowers,
+                troops = finalTroops,
+                pendingSpawns = remainingPending,
+                projectiles = survivingProjectiles,
+                effects = effects,
+                troopCooldowns = nextCooldowns,
+                totalBountyGoldEarned = totalBountyGold,
+                totalTroopsKilled = totalTroopsKilled
+            ),
+            unclampedCastleHp = unclampedCastleHp
         )
     }
 

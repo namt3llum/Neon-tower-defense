@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -32,10 +33,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -46,12 +53,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CareerStats
 import com.example.data.MatchRecordEntity
+import com.example.game.model.ArenaMapLayout
+import com.example.game.model.MatchOutcome
 import com.example.ui.theme.CrimsonBanner
 import com.example.ui.theme.EmeraldEco
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianNight
 import com.example.ui.theme.ParchmentInk
 import com.example.ui.theme.RoyalAzure
+import com.example.ui.theme.RoyalAzureGlow
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SlateSurfaceHigh
@@ -68,6 +78,15 @@ fun ChronicleScreen(
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
+    val dateFormatter = remember { SimpleDateFormat("MMM d • HH:mm", Locale.getDefault()) }
+
+    val recordSummary = if (careerStats.draws > 0) {
+        "${careerStats.wins}W – ${careerStats.draws}D – ${careerStats.losses}L"
+    } else {
+        "${careerStats.wins}W – ${careerStats.losses}L"
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -94,14 +113,14 @@ fun ChronicleScreen(
                         color = ParchmentInk
                     )
                     Text(
-                        text = "${careerStats.wins}W – ${careerStats.losses}L  •  Current Streak: ${careerStats.currentWinStreak}",
+                        text = "$recordSummary  •  Current Streak: ${careerStats.currentWinStreak}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedSilver
                     )
                 }
                 if (records.isNotEmpty()) {
                     IconButton(
-                        onClick = onClearHistory,
+                        onClick = { showClearConfirmDialog = true },
                         modifier = Modifier.testTag("clear_chronicle_button")
                     ) {
                         Icon(
@@ -160,21 +179,85 @@ fun ChronicleScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(records, key = { it.id }) { record ->
-                        MatchRecordCard(record)
+                        MatchRecordCard(record = record, dateFormatter = dateFormatter)
                     }
                 }
             }
         }
     }
+
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            containerColor = SlateSurfaceHigh,
+            titleContentColor = ParchmentInk,
+            textContentColor = MutedSilver,
+            title = {
+                Text(
+                    text = "Clear Battle Chronicle?",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Text(
+                    text = "This will permanently delete all recorded matches and reset your career stats.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirmDialog = false
+                        onClearHistory()
+                    },
+                    modifier = Modifier.testTag("confirm_clear_chronicle_button")
+                ) {
+                    Text(
+                        text = "Clear History",
+                        color = CrimsonBanner,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearConfirmDialog = false },
+                    modifier = Modifier.testTag("cancel_clear_chronicle_button")
+                ) {
+                    Text(
+                        text = "Cancel",
+                        color = MutedSilver,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun MatchRecordCard(record: MatchRecordEntity) {
+private fun MatchRecordCard(
+    record: MatchRecordEntity,
+    dateFormatter: SimpleDateFormat
+) {
     val diff = record.difficulty
-    val outcomeColor = if (record.isVictory) SovereignGoldBright else CrimsonBanner
+    val outcome = record.outcome
+    val outcomeColor = when (outcome) {
+        MatchOutcome.VICTORY -> SovereignGoldBright
+        MatchOutcome.DEFEAT -> CrimsonBanner
+        MatchOutcome.DRAW -> RoyalAzureGlow
+    }
+    val outcomeLabel = when (outcome) {
+        MatchOutcome.VICTORY -> "VICTORY"
+        MatchOutcome.DEFEAT -> "DEFEAT"
+        MatchOutcome.DRAW -> "DRAW"
+    }
     val mins = record.durationSeconds / 60
     val secs = record.durationSeconds % 60
-    val dateStr = SimpleDateFormat("MMM d • HH:mm", Locale.getDefault()).format(Date(record.playedAtMillis))
+    val dateStr = remember(record.playedAtMillis, dateFormatter) {
+        dateFormatter.format(Date(record.playedAtMillis))
+    }
+    val incomeSeconds = ArenaMapLayout.INCOME_TICK_SECONDS.toInt()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -203,28 +286,44 @@ private fun MatchRecordCard(record: MatchRecordEntity) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = if (record.isVictory) "VICTORY" else "DEFEAT",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = outcomeColor
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = outcomeColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, outcomeColor.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = outcomeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = outcomeColor,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     Text(
                         text = "vs. ${diff.commanderName}",
                         style = MaterialTheme.typography.titleSmall,
                         color = ParchmentInk
                     )
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = "${diff.tierLabel} • %02d:%02d • $dateStr".format(mins, secs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MutedSilver
                 )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RecordChip("HP ${record.playerRemainingHp}/20", RoyalAzure)
-                    RecordChip("Eco +${record.peakIncome}", EmeraldEco)
-                    RecordChip("${record.troopsSummoned} Sent", SovereignGold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RecordChip("R${record.roundsReached}", ParchmentInk)
+                    RecordChip(
+                        "HP ${record.playerRemainingHp}/${ArenaMapLayout.STARTING_CASTLE_HP}",
+                        RoyalAzure
+                    )
+                    RecordChip("Eco +${record.peakIncome}/${incomeSeconds}s", EmeraldEco)
+                }
+                Spacer(Modifier.height(5.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RecordChip("Sent ${record.troopsSummoned}", SovereignGold)
+                    RecordChip("Passive ${record.passiveGoldEarned}g", EmeraldEco)
+                    RecordChip("Bounty ${record.bountyGoldEarned}g", SovereignGoldBright)
                 }
             }
         }
@@ -232,7 +331,7 @@ private fun MatchRecordCard(record: MatchRecordEntity) {
 }
 
 @Composable
-private fun RecordChip(text: String, color: androidx.compose.ui.graphics.Color) {
+private fun RecordChip(text: String, color: Color) {
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = SlateSurfaceHigh,
