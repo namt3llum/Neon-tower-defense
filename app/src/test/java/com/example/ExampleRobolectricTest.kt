@@ -307,7 +307,7 @@ class ExampleRobolectricTest {
         isVictory = true,
         outcomeName = MatchOutcome.VICTORY.name,
         durationSeconds = 210,
-        playerRemainingHp = 20,
+        playerRemainingHp = com.example.game.model.ArenaMapLayout.STARTING_CASTLE_HP,
         peakIncome = 88,
         troopsSummoned = 14,
         towersBuilt = 5,
@@ -320,7 +320,7 @@ class ExampleRobolectricTest {
         isVictory = true,
         outcomeName = MatchOutcome.VICTORY.name,
         durationSeconds = 135,
-        playerRemainingHp = 19,
+        playerRemainingHp = com.example.game.model.ArenaMapLayout.STARTING_CASTLE_HP - 1,
         peakIncome = 64,
         troopsSummoned = 9,
         towersBuilt = 4,
@@ -344,12 +344,12 @@ class ExampleRobolectricTest {
         difficultyName = AiDifficulty.SOVEREIGN.name,
         isVictory = true,
         outcomeName = MatchOutcome.VICTORY.name,
-        durationSeconds = 295,
+        durationSeconds = 385,
         playerRemainingHp = 12,
         peakIncome = 118,
         troopsSummoned = 24,
         towersBuilt = 8,
-        roundsReached = 11,
+        roundsReached = 16,
         mapName = BattleMap.CITADEL_GAUNTLET.name
       )
     ) + partialRecords

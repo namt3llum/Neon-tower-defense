@@ -90,17 +90,18 @@ class MatchSimulationTest {
         assertEquals(0, blockedGolem.player.totalTroopsSent)
         assertEquals(0, blockedRam.player.totalTroopsSent)
 
-        // At Round 4, Siege Ram is unlocked and receives modest round HP scaling
-        val round4State = richState.copy(currentRound = 4)
-        val sentRam = sim.applyCommand(round4State, MatchCommand.SummonTroop(Side.PLAYER, TroopType.SIEGE_RAM))
+        // At Siege Ram unlock round (R7), Siege Ram is unlocked and receives modest round HP scaling
+        val ramUnlockRound = TroopType.SIEGE_RAM.unlockRound
+        val roundUnlockState = richState.copy(currentRound = ramUnlockRound)
+        val sentRam = sim.applyCommand(roundUnlockState, MatchCommand.SummonTroop(Side.PLAYER, TroopType.SIEGE_RAM))
         assertEquals(1, sentRam.player.totalTroopsSent)
         assertEquals(1, sentRam.rival.troops.size)
-        val expectedHp = TroopType.SIEGE_RAM.maxHp * GameCatalog.summonedHpMultiplier(4)
+        val expectedHp = TroopType.SIEGE_RAM.maxHp * GameCatalog.summonedHpMultiplier(ramUnlockRound)
         assertEquals(expectedHp, sentRam.rival.troops.first().maxHp, 0.01f)
     }
 
     @Test
-    fun standardRoundWaves_launchAfterPrep_andOvertimeEscalatesPastRound10() {
+    fun standardRoundWaves_launchAfterPrep_andOvertimeEscalatesPastRound15() {
         val sim = MatchSimulation()
         var state = sim.createInitialState(AiDifficulty.EASY)
 
@@ -109,8 +110,9 @@ class MatchSimulationTest {
         assertEquals("Prep Phase", state.activeRoundTitle)
         assertEquals(1, state.nextWaveSpec.roundNumber)
 
-        // Step past 8.0s prep delay (162 * 0.05 = 8.1s)
-        repeat(162) {
+        // Step past INITIAL_WAVE_DELAY_SECONDS (10.0s)
+        val stepsPastPrep = (ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS / 0.05f).toInt() + 2
+        repeat(stepsPastPrep) {
             state = sim.step(state, 0.05f, opponentController = null)
         }
 
@@ -124,17 +126,17 @@ class MatchSimulationTest {
         assertEquals(r1Spec.troops.size, state.player.activeStandardWaveCount + state.player.queuedStandardWaveCount)
         assertEquals(r1Spec.troops.size, state.rival.activeStandardWaveCount + state.rival.queuedStandardWaveCount)
 
-        // Verify round catalog escalation across rounds 1..12 including overtime
+        // Verify round catalog escalation across named rounds 1..15 and Overtime (R16+)
         val r6 = GameCatalog.roundWaveSpec(6)
-        val r10 = GameCatalog.roundWaveSpec(10)
-        val r11 = GameCatalog.roundWaveSpec(11)
-        val r12 = GameCatalog.roundWaveSpec(12)
-        assertFalse(r10.isOvertime)
-        assertTrue(r11.isOvertime)
-        assertTrue(r12.isOvertime)
-        assertTrue(r10.troops.size > r6.troops.size)
-        assertTrue(r11.troops.size >= r10.troops.size)
-        assertTrue(r12.hpMultiplier > r11.hpMultiplier)
+        val r15 = GameCatalog.roundWaveSpec(15)
+        val r16 = GameCatalog.roundWaveSpec(16)
+        val r17 = GameCatalog.roundWaveSpec(17)
+        assertFalse(r15.isOvertime)
+        assertTrue(r16.isOvertime)
+        assertTrue(r17.isOvertime)
+        assertTrue(r15.hpMultiplier > r6.hpMultiplier)
+        assertTrue(r16.hpMultiplier > r15.hpMultiplier)
+        assertTrue(r17.hpMultiplier > r16.hpMultiplier)
     }
 
     @Test
@@ -705,7 +707,7 @@ class MatchSimulationTest {
 
         // 3. Verify MAX_PASSIVE_INCOME hard cap stops income growth while still allowing offensive summons
         var cappedState = sim.createInitialState(AiDifficulty.EASY).copy(
-            currentRound = 4,
+            currentRound = TroopType.SIEGE_RAM.unlockRound,
             player = sim.createInitialState(AiDifficulty.EASY).player.copy(
                 gold = 5000,
                 summonedIncomeBonus = ArenaMapLayout.MAX_PASSIVE_INCOME - ArenaMapLayout.STARTING_INCOME - 2
@@ -1124,17 +1126,21 @@ class MatchSimulationTest {
     }
 
     @Test
-    fun bossWaveChampions_spawnOnRounds5_10_andOvertimeWithScaledHpDoubleBountyAndExtraBreachDamage() {
-        // 1. Verify catalog boss schedule
-        for (r in 1..4) assertFalse("Round $r should not have a boss", GameCatalog.roundWaveSpec(r).hasBoss)
-        assertTrue("Round 5 must have a Boss Champion", GameCatalog.roundWaveSpec(5).hasBoss)
-        for (r in 6..9) assertFalse("Round $r should not have a boss", GameCatalog.roundWaveSpec(r).hasBoss)
-        assertTrue("Round 10 must have a Boss Champion", GameCatalog.roundWaveSpec(10).hasBoss)
-        assertTrue("Round 11 (Overtime) must have a Boss Champion", GameCatalog.roundWaveSpec(11).hasBoss)
-        assertTrue("Round 12 (Overtime) must have a Boss Champion", GameCatalog.roundWaveSpec(12).hasBoss)
+    fun bossWaveChampions_spawnStrictlyEveryFiveWavesWithScaledHpDoubleBountyAndExtraBreachDamage() {
+        // 1. Verify catalog boss schedule: strictly every 5 waves (R5, R10, R15, R20, R25)
+        for (r in 1..25) {
+            val expectedBoss = (r % 5 == 0)
+            assertEquals(
+                "Round $r boss flag mismatch (expected $expectedBoss)",
+                expectedBoss,
+                GameCatalog.roundWaveSpec(r).hasBoss
+            )
+        }
+        assertFalse("Round 15 is the final named round before overtime", GameCatalog.roundWaveSpec(15).isOvertime)
+        assertTrue("Round 16 starts Overtime Surges", GameCatalog.roundWaveSpec(16).isOvertime)
 
         val sim = MatchSimulation()
-        // 2. Trigger Round 5 wave launch directly and verify lead unit is a Boss Champion with 1.55x HP
+        // 2. Trigger Round 5 wave launch directly and verify lead unit is a Boss Champion with BOSS_HP_MULTIPLIER
         val beforeRound5 = sim.createInitialState(AiDifficulty.EASY).copy(
             currentRound = 4,
             waveTimer = 0.02f,
@@ -1151,17 +1157,27 @@ class MatchSimulationTest {
         assertEquals(r5Spec.troops.first().killBounty * 2, bossVanguard.killBounty)
         assertEquals(r5Spec.troops.first().castleDamage + 1, bossVanguard.castleDamage)
 
-        // 3. Verify Round 11 (Overtime) also launches a Boss Siege Ram
-        val beforeRound11 = sim.createInitialState(AiDifficulty.EASY).copy(
-            currentRound = 10,
+        // 3. Verify Round 15 and Round 20 (Overtime Boss) launch Boss Siege Rams while Round 16 does NOT
+        val beforeRound15 = sim.createInitialState(AiDifficulty.EASY).copy(
+            currentRound = 14,
             waveTimer = 0.02f,
-            nextWaveSpec = GameCatalog.roundWaveSpec(11)
+            nextWaveSpec = GameCatalog.roundWaveSpec(15)
         )
-        val round11State = sim.step(beforeRound11, 0.05f, opponentController = null)
-        val overtimeBoss = round11State.player.troops.first()
-        assertTrue(overtimeBoss.isBoss)
+        val round15State = sim.step(beforeRound15, 0.05f, opponentController = null)
+        val round15Boss = round15State.player.troops.first()
+        assertTrue(round15Boss.isBoss)
+        assertEquals(TroopType.SIEGE_RAM, round15Boss.type)
+        assertEquals(TroopType.SIEGE_RAM.castleDamage + 1, round15Boss.castleDamage)
+
+        val beforeRound20 = sim.createInitialState(AiDifficulty.EASY).copy(
+            currentRound = 19,
+            waveTimer = 0.02f,
+            nextWaveSpec = GameCatalog.roundWaveSpec(20)
+        )
+        val round20State = sim.step(beforeRound20, 0.05f, opponentController = null)
+        val overtimeBoss = round20State.player.troops.first()
+        assertTrue("Round 20 Overtime must launch a Boss Champion", overtimeBoss.isBoss)
         assertEquals(TroopType.SIEGE_RAM, overtimeBoss.type)
-        assertEquals(TroopType.SIEGE_RAM.castleDamage + 1, overtimeBoss.castleDamage)
 
         // 4. Verify killing a Boss grants 2x killBounty
         val weakBoss = bossVanguard.copy(id = 4001L, progress = 0.25f, hp = 5f)
@@ -1186,6 +1202,50 @@ class MatchSimulationTest {
         assertEquals(
             ArenaMapLayout.STARTING_CASTLE_HP - (breachingBoss.type.castleDamage + 1),
             afterBreach.player.castleHp
+        )
+    }
+
+    @Test
+    fun rebalancedMatch_lastsOverFiveMinutesWithGentlerAutomaticWaves() {
+        // Automatic waves stay gentle so summoned pressure decides matches over 5+ minutes
+        assertTrue("R1 automatic wave should be softer than 1.0x", GameCatalog.roundWaveSpec(1).hpMultiplier < 1.0f)
+        assertTrue("R10 automatic wave should remain manageable (<= 1.25x)", GameCatalog.roundWaveSpec(10).hpMultiplier <= 1.25f)
+        assertTrue("Starting castle HP should support 5+ minute matches", ArenaMapLayout.STARTING_CASTLE_HP >= 35)
+
+        val sim = MatchSimulation()
+        val rivalAi = TacticalAiCommander(AiDifficulty.MEDIUM, random = Random(42))
+        val playerMirrorAi = TacticalAiCommander(AiDifficulty.MEDIUM, random = Random(99))
+        var state = sim.createInitialState(AiDifficulty.MEDIUM, BattleMap.KINGSROAD_CROSSING)
+
+        val dt = 0.1f
+        val maxSimSeconds = 360f
+        var steps = 0
+        while (!state.isFinished && state.elapsedSeconds < maxSimSeconds) {
+            // Mirror rival AI onto player side by swapping sides for player decision
+            val swappedForPlayer = state.copy(
+                player = state.rival.copy(side = Side.PLAYER),
+                rival = state.player.copy(side = Side.RIVAL)
+            )
+            val playerCmds = playerMirrorAi.decideCommands(swappedForPlayer, dt).map { cmd ->
+                when (cmd) {
+                    is MatchCommand.BuildTower -> cmd.copy(side = Side.PLAYER)
+                    is MatchCommand.UpgradeTower -> cmd.copy(side = Side.PLAYER)
+                    is MatchCommand.SellTower -> cmd.copy(side = Side.PLAYER)
+                    is MatchCommand.CycleTargeting -> cmd.copy(side = Side.PLAYER)
+                    is MatchCommand.SummonTroop -> cmd.copy(side = Side.PLAYER)
+                    is MatchCommand.ActivatePower -> cmd.copy(side = Side.PLAYER)
+                }
+            }
+            for (c in playerCmds) {
+                state = sim.applyCommand(state, c)
+            }
+            state = sim.step(state, dt, opponentController = rivalAi)
+            steps++
+        }
+
+        assertTrue(
+            "Mirrored MEDIUM duel should last over 5 minutes (300s), ended at ${state.elapsedSeconds}s (Round ${state.currentRound}, P=${state.player.castleHp}HP, R=${state.rival.castleHp}HP)",
+            state.elapsedSeconds >= 300f
         )
     }
 

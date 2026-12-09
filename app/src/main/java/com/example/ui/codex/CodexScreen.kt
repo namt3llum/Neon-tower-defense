@@ -174,17 +174,17 @@ fun CodexScreen(
                             val prepSec = ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS.toInt()
                             val waveSec = ArenaMapLayout.WAVE_INTERVAL_SECONDS.toInt()
                             val r1Title = GameCatalog.roundWaveSpec(1).title
-                            val r10Title = GameCatalog.roundWaveSpec(10).title
+                            val r15Title = GameCatalog.roundWaveSpec(15).title
                             RuleCodexCard(
                                 icon = Icons.Filled.Shield,
                                 accent = RoyalAzure,
                                 title = "Standard Round Waves",
-                                subtitle = "Mirrored Pressure on Both Lanes",
-                                description = "After an ${prepSec}s Prep Phase, mirrored standard waves launch onto both lanes every ${waveSec}s. Waves escalate across 10 named rounds (R1 $r1Title through R10 $r10Title) into relentless Overtime Surges (R11+) until a ${ArenaMapLayout.STARTING_CASTLE_HP} HP bastion falls.",
+                                subtitle = "Steady Mirrored Pressure on Both Lanes",
+                                description = "After a ${prepSec}s Prep Phase, mirrored standard waves launch onto both lanes every ${waveSec}s. Waves scale smoothly across 15 named rounds (R1 $r1Title through R15 $r15Title) into Overtime Surges (R16+) until a ${ArenaMapLayout.STARTING_CASTLE_HP} HP bastion falls.",
                                 badges = listOf(
                                     "PREP" to "${prepSec}s",
                                     "INTERVAL" to "${waveSec}s",
-                                    "OVERTIME" to "R11+"
+                                    "OVERTIME" to "R16+"
                                 )
                             )
                         }
@@ -197,7 +197,7 @@ fun CodexScreen(
                                 subtitle = "Offense Fuels Passive Income",
                                 description = "Spend gold anytime to send extra attackers onto your rival's lane. Light units (Goblin, Footman) offer the best eco ROI, while heavy siege units (Golem, Siege Ram) prioritize lethal pressure over eco. Passive drops pay every ${ecoSec}s (base +${ArenaMapLayout.STARTING_INCOME}g up to ${ArenaMapLayout.MAX_PASSIVE_INCOME}g cap).",
                                 badges = listOf(
-                                    "UNLOCKS" to "R1–R4",
+                                    "UNLOCKS" to "R1–R7",
                                     "PASSIVE DROP" to "Every ${ecoSec}s",
                                     "ECO CAP" to "${ArenaMapLayout.MAX_PASSIVE_INCOME}g"
                                 )
@@ -246,11 +246,11 @@ fun CodexScreen(
                                 accent = PyreFlame,
                                 title = "Commander Powers & Boss Waves",
                                 subtitle = "Active Abilities, Armor Melt & Champions",
-                                description = "Trigger Overcharge (+${overchargePct}% tower fire rate for ${overchargeDur}s, ${overchargeCd}s CD) to repel heavy pushes, or War Cry (+${warCryPct}% speed for your summoned troops for ${warCryDur}s, ${warCryCd}s CD) to overwhelm your rival. Pyre Armor Melt strips -${shredMin} to -${shredMax} armor while burning targets so Archers and Bombards shred tanks. Crowned Boss Champions march on R5, R10, and Overtime (R11+) with ${"%.2f".format(ArenaMapLayout.BOSS_HP_MULTIPLIER)}x HP, 2x kill bounty, and +1 gate damage.",
+                                description = "Trigger Overcharge (+${overchargePct}% tower fire rate for ${overchargeDur}s, ${overchargeCd}s CD) to repel heavy pushes, or War Cry (+${warCryPct}% speed for your summoned troops for ${warCryDur}s, ${warCryCd}s CD) to overwhelm your rival. Pyre Armor Melt strips -${shredMin} to -${shredMax} armor while burning targets so Archers and Bombards shred tanks. Crowned Boss Champions march every 5 waves (R5, R10, R15, R20…) with ${"%.2f".format(ArenaMapLayout.BOSS_HP_MULTIPLIER)}x HP, 2x kill bounty, and +1 gate damage.",
                                 badges = listOf(
                                     "OVERCHARGE" to "+${overchargePct}% / ${overchargeDur}s",
                                     "WAR CRY" to "+${warCryPct}% / ${warCryDur}s",
-                                    "BOSSES" to "R5, R10, R11+"
+                                    "BOSSES" to "Every 5 Waves"
                                 )
                             )
                         }

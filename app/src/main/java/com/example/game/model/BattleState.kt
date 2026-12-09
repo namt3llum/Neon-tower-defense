@@ -12,7 +12,7 @@ data class Vec2(val x: Float, val y: Float) {
  * Using normalized space ensures identical fairness and responsive rendering on phones, foldables, and tablets.
  */
 object ArenaMapLayout {
-    const val STARTING_CASTLE_HP = 20
+    const val STARTING_CASTLE_HP = 35
     const val PLAYER_STARTING_GOLD = 115
     const val PLAYER_STARTING_INCOME = 12
     const val STARTING_INCOME = PLAYER_STARTING_INCOME
@@ -20,14 +20,14 @@ object ArenaMapLayout {
     const val INCOME_TICK_SECONDS = 8.0f
     const val SELL_REFUND_RATE = 0.65f
     const val SELL_REFUND_PERCENT = 65
-    const val INITIAL_WAVE_DELAY_SECONDS = 8.0f
-    const val WAVE_INTERVAL_SECONDS = 20.0f
+    const val INITIAL_WAVE_DELAY_SECONDS = 10.0f
+    const val WAVE_INTERVAL_SECONDS = 24.0f
     const val NEUTRAL_WAVE_SECONDS = WAVE_INTERVAL_SECONDS
     const val SUMMON_MIN_SPAWN_SPACING_SECONDS = 0.35f
     const val CHILL_SYNERGY_MULTIPLIER = 1.20f
     const val OVERCHARGE_SPEED_MULTIPLIER = 1.45f
     const val WAR_CRY_SPEED_MULTIPLIER = 1.35f
-    const val BOSS_HP_MULTIPLIER = 1.55f
+    const val BOSS_HP_MULTIPLIER = 1.65f
     const val MAX_TOWER_PLOTS = 8
 
     private class MapGeometry(

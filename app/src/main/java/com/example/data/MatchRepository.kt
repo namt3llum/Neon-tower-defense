@@ -93,8 +93,8 @@ class MatchRepository(private val dao: MatchRecordDao) {
                 CampaignMedal(
                     id = MEDAL_OVERTIME_VICTOR,
                     title = "Overtime Victor",
-                    requirement = "Win in Round 11+",
-                    unlocked = victories.any { it.roundsReached >= 11 }
+                    requirement = "Win in Round 16+",
+                    unlocked = victories.any { it.roundsReached >= 16 }
                 ),
                 CampaignMedal(
                     id = MEDAL_WARLORD_SLAYER,

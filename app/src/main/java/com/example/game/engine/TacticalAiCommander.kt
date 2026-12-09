@@ -72,7 +72,7 @@ class TacticalAiCommander(
             ai.pendingSpawns.any { it.troopType == TroopType.WOLF_RIDER }
 
         val towerPower = estimateTowerPower(projectedTowers.values)
-        val castleUrgent = ai.castleHp <= 12 || ai.troops.any { it.progress > 0.65f }
+        val castleUrgent = ai.castleHp <= (ai.maxCastleHp * 0.55f).toInt() || ai.troops.any { it.progress > 0.65f }
         val needsDefense = projectedTowers.isEmpty() ||
             (incomingHp > towerPower * 0.72f) ||
             (castleUrgent && projectedTowers.size < 5)
@@ -166,12 +166,12 @@ class TacticalAiCommander(
         // 3. Hard & Sovereign AI occasionally bank gold for a Siege Ram push if unlocked and stable
         if ((difficulty == AiDifficulty.HARD || difficulty == AiDifficulty.SOVEREIGN) &&
             TroopType.SIEGE_RAM.isUnlocked(state.currentRound) &&
-            state.elapsedSeconds > 60f &&
+            state.elapsedSeconds > 140f &&
             !needsDefense &&
             actionsUsed < maxActions
         ) {
-            val rushChance = if (difficulty == AiDifficulty.SOVEREIGN) 0.28f else 0.22f
-            if (!rushReserveMode && ai.incomePerTick >= 34 && random.nextFloat() < rushChance) {
+            val rushChance = if (difficulty == AiDifficulty.SOVEREIGN) 0.26f else 0.20f
+            if (!rushReserveMode && ai.incomePerTick >= 40 && random.nextFloat() < rushChance) {
                 rushReserveMode = true
             }
             if (rushReserveMode) {
