@@ -440,7 +440,7 @@ fun BattleArenaCanvas(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 14000, easing = LinearEasing),
+                animation = tween(durationMillis = 10000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "arena_ambient_phase"
@@ -614,7 +614,7 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
             drawTerrainBackdrop(isPlayer, map, staticDecor, pulsePhase, spinPhase)
             drawCobblestoneRoad(isPlayer, map, staticDecor)
         }
-        drawSpawnGate(kingdom, isPlayer, map, pulsePhase, spinPhase, floatingTextPaint)
+        drawSpawnGate(kingdom, isPlayer, map, pulsePhase, spinPhase, floatingTextPaint, sprites)
         drawCastleFortress(kingdom, isPlayer, map, pulsePhase, spinPhase, sprites)
 
         // Draw range preview ring under towers so towers remain crisp on top
@@ -713,30 +713,59 @@ private fun DrawScope.drawAmbientAtmosphere(
     // Strictly integer harmonics of 2*PI guarantee a 100% seamless loop with zero jump/snap.
     val tau = (PI * 2.0).toFloat()
     val t = ambientPhase * tau
-    val coreColor = if (isPlayer) Color(0xFFFFF4D2) else Color(0xFFFFB266)
-    val haloColor = if (isPlayer) Color(0xFFE6C886) else Color(0xFFD95B26)
-    for (i in 0 until 6) {
-        val seedX = ((i * 0.163f + 0.11f) % 0.84f) + 0.08f
-        val seedY = ((i * 0.237f + 0.15f) % 0.74f) + 0.13f
-        val phaseOffset = i * 1.047f // 60 deg stagger
-        val driftX = sin(t + phaseOffset) * size.width * 0.018f
-        val (driftY, envelope) = if (isPlayer) {
-            val dy = cos(t + phaseOffset * 1.3f) * size.height * 0.016f
-            val env = 0.5f + 0.5f * sin(t + phaseOffset * 2f)
-            dy to env
+    val coreColor = if (isPlayer) Color(0xFFFFFBE6) else Color(0xFFFFE4A3)
+    val midGlow = if (isPlayer) Color(0xFFF6C956) else Color(0xFFFF7A29)
+    val outerGlow = if (isPlayer) Color(0xFFCA8A04) else Color(0xFFB91C1C)
+
+    for (i in 0 until 12) {
+        val seedX = ((i * 0.173f + 0.09f) % 0.84f) + 0.08f
+        val seedY = ((i * 0.271f + 0.12f) % 0.76f) + 0.12f
+        val phaseOffset = i * (tau / 12f)
+
+        val driftX: Float
+        val driftY: Float
+        val envelope: Float
+        if (isPlayer) {
+            // Gentle firefly meander across sunlit meadow
+            driftX = (sin(t + phaseOffset) * 0.024f + cos(t * 2f + phaseOffset) * 0.008f) * size.width
+            driftY = (cos(t + phaseOffset * 2f) * 0.022f) * size.height
+            // Smooth breathing twinkle (some fireflies glow while others dim)
+            envelope = (0.5f + 0.5f * sin(t + phaseOffset * 3f)).coerceIn(0f, 1f)
         } else {
-            val rise = (ambientPhase + i / 6f) % 1f
-            val dy = (0.5f - rise) * size.height * 0.14f
-            // Smooth sine fade-in at bottom and fade-out at top so embers never pop in/out
-            val env = sin(rise * PI.toFloat()).coerceIn(0f, 1f)
-            dy to env
+            // Campfire/siege embers drifting gently upward and swaying in the breeze
+            val rise = (ambientPhase + i / 12f) % 1f
+            driftX = sin(t + phaseOffset) * size.width * 0.022f
+            driftY = (0.5f - rise) * size.height * 0.22f
+            // Smooth sine fade-in at bottom and fade-out at top
+            envelope = sin(rise * PI.toFloat()).coerceIn(0f, 1f)
         }
-        val alpha = (0.08f + 0.26f * envelope).coerceIn(0f, 0.34f)
-        val cx = (seedX * size.width + driftX).coerceIn(4f, (size.width - 4f).coerceAtLeast(4f))
-        val cy = (seedY * size.height + driftY).coerceIn(4f, (size.height - 4f).coerceAtLeast(4f))
-        val r = (unit * (0.0028f + (i % 2) * 0.0010f)).coerceIn(1.1f, 2.4f)
-        drawCircle(color = haloColor.copy(alpha = alpha * 0.35f), radius = r * 2.1f, center = Offset(cx, cy))
-        drawCircle(color = coreColor.copy(alpha = alpha), radius = r, center = Offset(cx, cy))
+
+        val alpha = (0.14f + 0.74f * envelope * envelope).coerceIn(0f, 0.88f)
+        if (alpha < 0.06f) continue
+
+        val cx = (seedX * size.width + driftX).coerceIn(6f, (size.width - 6f).coerceAtLeast(6f))
+        val cy = (seedY * size.height + driftY).coerceIn(6f, (size.height - 6f).coerceAtLeast(6f))
+        val glowR = (unit * (0.013f + (i % 3) * 0.0035f)).coerceIn(6.5f, 14f)
+        val coreR = (glowR * 0.26f).coerceIn(1.8f, 3.6f)
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    midGlow.copy(alpha = alpha * 0.62f),
+                    outerGlow.copy(alpha = alpha * 0.22f),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy),
+                radius = glowR
+            ),
+            radius = glowR,
+            center = Offset(cx, cy)
+        )
+        drawCircle(
+            color = coreColor.copy(alpha = alpha),
+            radius = coreR,
+            center = Offset(cx, cy)
+        )
     }
 }
 
@@ -2338,7 +2367,8 @@ private fun DrawScope.drawSpawnGate(
     map: BattleMap,
     pulsePhase: Float,
     spinPhase: Float,
-    textPaint: Paint
+    textPaint: Paint,
+    sprites: ArenaSpriteBank? = null
 ) {
     val center = toPx(ArenaMapLayout.spawnGate(map))
     val unit = min(size.width, size.height)
@@ -2346,186 +2376,219 @@ private fun DrawScope.drawSpawnGate(
     val portalColor = if (isPlayer) CrimsonBanner else RoyalAzure
     val glowColor = if (isPlayer) CrimsonGlow else RoyalAzureGlow
 
-    val stoneDark = if (isPlayer) Color(0xFF3E3B36) else Color(0xFF2B2830)
-    val stoneMid = if (isPlayer) Color(0xFF6B665D) else Color(0xFF49444E)
-    val stoneLit = if (isPlayer) Color(0xFF918B7F) else Color(0xFF69626E)
-    val ironDark = Color(0xFF1F2228)
-    val ironTrim = Color(0xFF474D57)
-    val riftDeep = if (isPlayer) Color(0xFF4C0D14) else Color(0xFF0C234B)
-    val riftMid = if (isPlayer) Color(0xFF991B1B) else Color(0xFF1D4ED8)
-    val riftSoft = if (isPlayer) Color(0xFFDC2626) else Color(0xFF3B82F6)
+    val outpostSprite = sprites?.castleSprite(!isPlayer)
+    if (outpostSprite != null) {
+        val gateW = unit * 0.195f
+        val gateH = unit * 0.180f
+        val gx = max(center.x + unit * 0.018f, gateW * 0.48f)
+        val gy = center.y + gateH * 0.44f
+        val shimmer = sin(spinPhase * PI.toFloat() * 2f) * unit * 0.006f
 
-    // 1. Cast ground shadow & weathered flagstone threshold blending onto the road
-    val slabW = unit * 0.135f
-    val slabH = unit * 0.185f
-    drawOval(
-        color = Color(0x52080A0D),
-        topLeft = Offset(center.x - unit * 0.055f, center.y - slabH * 0.52f + 4f),
-        size = Size(slabW * 1.18f, slabH * 1.06f)
-    )
-    drawRoundRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(stoneDark, stoneMid, stoneDark.copy(alpha = 0.0f)),
-            startX = center.x - unit * 0.048f,
-            endX = center.x + unit * 0.095f
-        ),
-        topLeft = Offset(center.x - unit * 0.048f, center.y - slabH * 0.44f),
-        size = Size(slabW, slabH * 0.88f),
-        cornerRadius = CornerRadius(6f, 6f)
-    )
-
-    // 2. Recessed dark gothic archway interior with subtle atmospheric rift mist (no neon rings)
-    val archCenter = Offset(center.x + unit * 0.004f, center.y)
-    val archRx = unit * 0.044f
-    val archRy = unit * 0.074f
-    drawOval(
-        color = Color(0xEE0B0C10),
-        topLeft = Offset(archCenter.x - archRx, archCenter.y - archRy),
-        size = Size(archRx * 2f, archRy * 2f)
-    )
-    drawOval(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                riftSoft.copy(alpha = 0.42f + 0.18f * pulsePhase),
-                riftMid.copy(alpha = 0.36f + 0.12f * pulsePhase),
-                riftDeep.copy(alpha = 0.72f),
-                Color(0xEE0B0C10)
+        // Ground contact shadow + subtle arcane summoning shimmer spilling from the gatehouse onto the road
+        drawOval(
+            color = Color(0x6606080C),
+            topLeft = Offset(gx - gateW * 0.56f, gy - gateH * 0.28f),
+            size = Size(gateW * 1.16f, gateH * 0.38f)
+        )
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    glowColor.copy(alpha = 0.36f + 0.18f * pulsePhase),
+                    portalColor.copy(alpha = 0.18f + 0.10f * pulsePhase),
+                    Color.Transparent
+                ),
+                center = Offset(gx + gateW * 0.20f, center.y + gateH * 0.10f + shimmer),
+                radius = gateW * 0.48f
             ),
-            center = Offset(archCenter.x - archRx * 0.12f, archCenter.y),
-            radius = archRy * 0.92f
-        ),
-        topLeft = Offset(archCenter.x - archRx * 0.88f, archCenter.y - archRy * 0.88f),
-        size = Size(archRx * 1.76f, archRy * 1.76f)
-    )
-    // Slow subtle mist wisps drifting inside the dark arch
-    val mistDrift = sin(spinPhase * PI.toFloat() * 2f) * archRy * 0.12f
+            topLeft = Offset(gx - gateW * 0.22f, center.y - gateH * 0.20f + shimmer),
+            size = Size(gateW * 0.88f, gateH * 0.62f)
+        )
+        drawBottomAnchoredSprite(
+            image = outpostSprite,
+            footAnchor = Offset(gx, gy),
+            targetHeight = gateH,
+            maxWidth = gateW,
+            flipHorizontal = true
+        )
+    } else {
+    // Upright 3/4 isometric Medieval Stone Gatehouse Archway matching tower & castle perspective
+    val isInvasionGate = isPlayer // Crimson Rival gate on Player lane; Royal Sapphire gate on Rival lane
+    val stoneLit = if (isInvasionGate) Color(0xFF7A736E) else Color(0xFF9E9689)
+    val stoneMid = if (isInvasionGate) Color(0xFF56514E) else Color(0xFF787064)
+    val stoneDark = if (isInvasionGate) Color(0xFF353130) else Color(0xFF4D473F)
+    val stoneShadow = Color(0xFF232022)
+    val ironDark = Color(0xFF1A1C22)
+    val riftCore = if (isInvasionGate) Color(0xFFB91C1C) else Color(0xFF2563EB)
+    val riftDeep = if (isInvasionGate) Color(0xFF3B090E) else Color(0xFF0A1D42)
+
+    val gateW = unit * 0.135f
+    val gateH = unit * 0.150f
+    val gx = max(center.x + unit * 0.008f, gateW * 0.54f)
+    val gy = center.y
+    val baseY = gy + gateH * 0.30f
+    val topY = baseY - gateH
+
+    // 1. Grounded cast shadow & stone threshold apron blending into the road
     drawOval(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                glowColor.copy(alpha = 0.22f + 0.12f * pulsePhase),
-                Color.Transparent
-            ),
-            center = Offset(archCenter.x + archRx * 0.10f, archCenter.y + mistDrift),
-            radius = archRy * 0.56f
-        ),
-        topLeft = Offset(archCenter.x - archRx * 0.48f, archCenter.y - archRy * 0.56f + mistDrift),
-        size = Size(archRx * 1.15f, archRy * 1.12f)
+        color = Color(0x6606080C),
+        topLeft = Offset(gx - gateW * 0.62f, baseY - gateH * 0.16f),
+        size = Size(gateW * 1.38f, gateH * 0.42f)
     )
 
-    // 3. Weathered carved stone archway vault spanning the western entrance
-    val vaultRx = archRx * 1.24f
-    val vaultRy = archRy * 1.16f
-    drawArc(
-        color = ironDark,
-        startAngle = 98f,
-        sweepAngle = 164f,
-        useCenter = false,
-        topLeft = Offset(archCenter.x - vaultRx, archCenter.y - vaultRy),
-        size = Size(vaultRx * 2f, vaultRy * 2f),
-        style = Stroke(width = unit * 0.032f, cap = StrokeCap.Butt)
-    )
-    drawArc(
+    // 2. Main 3/4 upright stone gatehouse facade (front + angled right side wall)
+    val leftX = gx - gateW * 0.48f
+    val frontRightX = gx + gateW * 0.24f
+    val sideRightX = gx + gateW * 0.50f
+    val wallTopY = topY + gateH * 0.16f
+
+    // Front masonry face
+    drawRect(
         brush = Brush.verticalGradient(
             colors = listOf(stoneLit, stoneMid, stoneDark),
-            startY = archCenter.y - vaultRy,
-            endY = archCenter.y + vaultRy
+            startY = wallTopY,
+            endY = baseY
         ),
-        startAngle = 100f,
-        sweepAngle = 160f,
-        useCenter = false,
-        topLeft = Offset(archCenter.x - vaultRx, archCenter.y - vaultRy),
-        size = Size(vaultRx * 2f, vaultRy * 2f),
-        style = Stroke(width = unit * 0.023f, cap = StrokeCap.Butt)
+        topLeft = Offset(leftX, wallTopY),
+        size = Size(frontRightX - leftX, baseY - wallTopY)
     )
-    // Iron-banded stone keystone at western apex
-    val keystone = Offset(archCenter.x - vaultRx, archCenter.y)
+    // Shaded right-hand 3/4 return wall
+    val rightWall = Path().apply {
+        moveTo(frontRightX, wallTopY)
+        lineTo(sideRightX, wallTopY + gateH * 0.08f)
+        lineTo(sideRightX, baseY - gateH * 0.04f)
+        lineTo(frontRightX, baseY)
+        close()
+    }
+    drawPath(rightWall, color = stoneDark)
+    drawPath(rightWall, color = ironDark, style = Stroke(width = 1.4f, join = StrokeJoin.Round))
+
+    // Subtle horizontal stone masonry courses across front face
+    for (row in 1..4) {
+        val ly = wallTopY + (baseY - wallTopY) * (row / 5f)
+        drawLine(
+            color = stoneShadow.copy(alpha = 0.45f),
+            start = Offset(leftX + 1.5f, ly),
+            end = Offset(frontRightX - 1.5f, ly),
+            strokeWidth = 1.1f
+        )
+    }
+    drawRect(
+        color = ironDark,
+        topLeft = Offset(leftX, wallTopY),
+        size = Size(frontRightX - leftX, baseY - wallTopY),
+        style = Stroke(width = 1.6f)
+    )
+
+    // 3. Crenellated stone battlement parapet & merlons crowning the gatehouse
+    val parapetH = gateH * 0.15f
     drawRoundRect(
-        color = stoneLit,
-        topLeft = Offset(keystone.x - unit * 0.015f, keystone.y - unit * 0.020f),
-        size = Size(unit * 0.030f, unit * 0.040f),
-        cornerRadius = CornerRadius(3f, 3f)
+        brush = Brush.horizontalGradient(
+            colors = listOf(stoneLit, stoneMid, stoneDark),
+            startX = leftX - 3f,
+            endX = sideRightX + 2f
+        ),
+        topLeft = Offset(leftX - 3f, wallTopY - parapetH * 0.55f),
+        size = Size((sideRightX - leftX) + 5f, parapetH),
+        cornerRadius = CornerRadius(2.5f, 2.5f)
     )
     drawRoundRect(
         color = ironDark,
-        topLeft = Offset(keystone.x - unit * 0.015f, keystone.y - unit * 0.020f),
-        size = Size(unit * 0.030f, unit * 0.040f),
-        cornerRadius = CornerRadius(3f, 3f),
-        style = Stroke(width = 1.6f)
+        topLeft = Offset(leftX - 3f, wallTopY - parapetH * 0.55f),
+        size = Size((sideRightX - leftX) + 5f, parapetH),
+        cornerRadius = CornerRadius(2.5f, 2.5f),
+        style = Stroke(width = 1.4f)
     )
-    drawCircle(
-        color = riftSoft.copy(alpha = 0.65f + 0.25f * pulsePhase),
-        radius = unit * 0.0065f,
-        center = keystone
-    )
+    val merlonCount = 4
+    val merlonSpan = (sideRightX - leftX) / merlonCount
+    for (m in 0 until merlonCount) {
+        val mx = leftX - 2f + m * merlonSpan + merlonSpan * 0.12f
+        val mw = merlonSpan * 0.66f
+        val mh = gateH * 0.12f
+        val my = wallTopY - parapetH * 0.55f - mh * 0.85f
+        drawRect(color = if (m < 3) stoneLit else stoneMid, topLeft = Offset(mx, my), size = Size(mw, mh))
+        drawRect(color = ironDark, topLeft = Offset(mx, my), size = Size(mw, mh), style = Stroke(width = 1.3f))
+    }
 
-    // 4. Twin 2.5D weathered masonry gatehouse piers + flickering iron braziers
-    val pillarW = unit * 0.048f
-    val pillarH = unit * 0.064f
-    val pillarSpanY = unit * 0.082f
-    val pillarX = center.x + unit * 0.014f
-    for (sideSign in listOf(-1f, 1f)) {
-        val py = center.y + sideSign * pillarSpanY
-        val pTopLeft = Offset(pillarX - pillarW * 0.5f, py - pillarH * 0.5f)
-        // Ground shadow
-        drawOval(
-            color = Color(0x55080A0D),
-            topLeft = Offset(pTopLeft.x - 1f, pTopLeft.y + pillarH * 0.58f),
-            size = Size(pillarW * 1.18f, pillarH * 0.54f)
-        )
-        // Masonry pier body with directional warm-to-cool stone shading
-        drawRoundRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(stoneLit, stoneMid, stoneDark),
-                startX = pTopLeft.x,
-                endX = pTopLeft.x + pillarW
+    // 4. Recessed Gothic Stone Archway with iron portcullis teeth & subtle misty rift inside
+    val archW = (frontRightX - leftX) * 0.64f
+    val archH = (baseY - wallTopY) * 0.70f
+    val archCx = (leftX + frontRightX) * 0.5f + gateW * 0.03f
+    val archTopY = baseY - archH
+    val archPath = Path().apply {
+        moveTo(archCx - archW * 0.5f, baseY)
+        lineTo(archCx - archW * 0.5f, archTopY + archW * 0.45f)
+        quadraticTo(archCx - archW * 0.5f, archTopY, archCx, archTopY - archH * 0.06f)
+        quadraticTo(archCx + archW * 0.5f, archTopY, archCx + archW * 0.5f, archTopY + archW * 0.45f)
+        lineTo(archCx + archW * 0.5f, baseY)
+        close()
+    }
+    // Stone arch trim frame
+    drawPath(archPath, color = stoneLit, style = Stroke(width = 4.2f, join = StrokeJoin.Round))
+    drawPath(archPath, color = Color(0xFF0A0B0F))
+    // Subtle deep crimson/sapphire recessed mist inside the tunnel (never bright neon)
+    drawPath(
+        archPath,
+        brush = Brush.radialGradient(
+            colors = listOf(
+                riftCore.copy(alpha = 0.52f + 0.18f * pulsePhase),
+                riftDeep.copy(alpha = 0.78f),
+                Color(0xF008090D)
             ),
-            topLeft = pTopLeft,
-            size = Size(pillarW, pillarH),
-            cornerRadius = CornerRadius(3f, 3f)
+            center = Offset(archCx, baseY - archH * 0.44f),
+            radius = archH * 0.75f
         )
-        // Horizontal stone course & iron reinforcement strap
-        drawLine(
-            color = ironDark.copy(alpha = 0.72f),
-            start = Offset(pTopLeft.x + 1f, py - pillarH * 0.12f),
-            end = Offset(pTopLeft.x + pillarW - 1f, py - pillarH * 0.12f),
-            strokeWidth = 1.8f
-        )
-        drawLine(
-            color = ironTrim.copy(alpha = 0.65f),
-            start = Offset(pTopLeft.x + 1f, py + pillarH * 0.22f),
-            end = Offset(pTopLeft.x + pillarW - 1f, py + pillarH * 0.22f),
-            strokeWidth = 2.0f
-        )
-        drawRoundRect(
-            color = ironDark,
-            topLeft = pTopLeft,
-            size = Size(pillarW, pillarH),
-            cornerRadius = CornerRadius(3f, 3f),
-            style = Stroke(width = 1.5f)
-        )
-        // Small wrought-iron brazier bowl with warm firelight flicker on top of each pier
-        val brazierCenter = Offset(pillarX, py - pillarH * 0.24f)
-        val flameGlowR = unit * (0.022f + 0.005f * pulsePhase)
+    )
+    // Raised wrought-iron portcullis spikes at top of archway
+    val spikeBottomY = archTopY + archH * 0.30f
+    for (s in -1..1) {
+        val sx = archCx + s * archW * 0.24f
+        drawLine(ironDark, Offset(sx, archTopY + 2f), Offset(sx, spikeBottomY), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    }
+    drawLine(
+        ironDark,
+        Offset(archCx - archW * 0.40f, archTopY + archH * 0.20f),
+        Offset(archCx + archW * 0.40f, archTopY + archH * 0.20f),
+        strokeWidth = 2.0f
+    )
+    drawPath(archPath, color = ironDark, style = Stroke(width = 1.8f, join = StrokeJoin.Round))
+
+    // 5. Twin flickering wall-mounted iron torch sconces flanking the archway
+    for (sideSign in listOf(-1f, 1f)) {
+        val tx = archCx + sideSign * (archW * 0.5f + unit * 0.011f)
+        val ty = baseY - archH * 0.56f
+        val glowR = unit * (0.019f + 0.004f * pulsePhase)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(Color(0x88FF9E2C), Color.Transparent),
-                center = brazierCenter,
-                radius = flameGlowR
+                center = Offset(tx, ty),
+                radius = glowR
             ),
-            radius = flameGlowR,
-            center = brazierCenter
+            radius = glowR,
+            center = Offset(tx, ty)
         )
-        drawCircle(color = ironDark, radius = unit * 0.011f, center = brazierCenter)
-        drawCircle(
-            color = Color(0xFFE86A17),
-            radius = unit * (0.0075f + 0.0015f * pulsePhase),
-            center = brazierCenter
-        )
-        drawCircle(
-            color = Color(0xFFFFE082),
-            radius = unit * 0.0042f,
-            center = Offset(brazierCenter.x, brazierCenter.y - unit * 0.0015f)
-        )
+        drawLine(ironDark, Offset(tx, ty + unit * 0.014f), Offset(tx, ty), strokeWidth = 2.2f, cap = StrokeCap.Round)
+        drawCircle(Color(0xFFE86A17), radius = unit * 0.0065f, center = Offset(tx, ty - unit * 0.002f))
+        drawCircle(Color(0xFFFFE596), radius = unit * 0.0036f, center = Offset(tx, ty - unit * 0.003f))
+    }
+
+    // 6. Waving medieval war-pennant atop the gatehouse
+    val poleX = gx - gateW * 0.10f
+    val poleBaseY = wallTopY - parapetH * 0.55f - gateH * 0.08f
+    val poleTopY = max(unit * 0.02f, poleBaseY - gateH * 0.34f)
+    drawLine(ironDark, Offset(poleX, poleBaseY), Offset(poleX, poleTopY), strokeWidth = 2.4f, cap = StrokeCap.Round)
+    val flagWave = sin(spinPhase * PI.toFloat() * 2f) * unit * 0.006f
+    val flagLen = unit * 0.056f
+    val flagH = unit * 0.026f
+    val pennant = Path().apply {
+        moveTo(poleX, poleTopY + 1f)
+        lineTo(poleX + flagLen, poleTopY + flagWave)
+        lineTo(poleX + flagLen * 0.74f, poleTopY + flagH * 0.5f + flagWave * 0.6f)
+        lineTo(poleX + flagLen, poleTopY + flagH + flagWave)
+        lineTo(poleX, poleTopY + flagH)
+        close()
+    }
+    drawPath(pennant, color = portalColor)
+    drawPath(pennant, color = SovereignGold.copy(alpha = 0.85f), style = Stroke(width = 1.1f, join = StrokeJoin.Round))
     }
 
     // 5. Compact pulsing "+N" spawn queue pip whenever troops are queued at the gate
