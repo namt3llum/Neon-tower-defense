@@ -43,7 +43,8 @@ internal fun DrawScope.drawTower25D(
     isPlayer: Boolean,
     isOvercharged: Boolean,
     pulsePhase: Float,
-    spinPhase: Float
+    spinPhase: Float,
+    sprites: ArenaSpriteBank? = null
 ) {
     val c = toPx(plot)
     val unit = min(size.width, size.height)
@@ -69,7 +70,8 @@ internal fun DrawScope.drawTower25D(
         orbitPhase = spinPhase,
         alpha = 1f,
         drawTierPips = true,
-        pipUnit = unit
+        pipUnit = unit,
+        sprites = sprites
     )
     if (isOvercharged) {
         drawOverchargeSparks(c, r, spinPhase)
@@ -126,7 +128,8 @@ internal fun DrawScope.drawTowerMiniature25D(
     orbitPhase: Float,
     alpha: Float,
     drawTierPips: Boolean,
-    pipUnit: Float
+    pipUnit: Float,
+    sprites: ArenaSpriteBank? = null
 ) {
     val c = baseCenter
     val r = radius
@@ -140,9 +143,9 @@ internal fun DrawScope.drawTowerMiniature25D(
 
     // 1. Directional cast ground shadow (sunlight from top-left -> shadow extends down-right)
     drawOval(
-        color = RenderTokens.SoftShadow.copy(alpha = 0.42f * alpha),
-        topLeft = Offset(c.x - r * 0.85f, c.y - r * 0.18f),
-        size = Size(r * 2.15f, r * 1.02f)
+        color = RenderTokens.SoftShadow.copy(alpha = 0.44f * alpha),
+        topLeft = Offset(c.x - r * 0.92f, c.y - r * 0.16f),
+        size = Size(r * 2.24f, r * 1.06f)
     )
 
     // 2. Upgrade starburst aura & firing recoil aura
@@ -168,16 +171,56 @@ internal fun DrawScope.drawTowerMiniature25D(
         )
     }
 
-    // 4. Stepped 2.5D Stone/Timber Plinth Foundation
-    drawTowerPlinth25D(c, r, tier, isPlayer, faction, ink, outlineW, alpha)
+    // 4. Realistic 2.5D Sprite (when available) or procedural vector fallback
+    val sprite = sprites?.towerSprite(type, tier)
+    if (sprite != null) {
+        if (!isPlayer) {
+            // Subtle crimson base rim cue so Rival towers stay immediately readable on Rival board
+            drawOval(
+                color = CrimsonBanner.copy(alpha = 0.42f * alpha),
+                topLeft = Offset(c.x - r * 1.10f, c.y - r * 0.24f),
+                size = Size(r * 2.20f, r * 0.92f),
+                style = Stroke(width = (r * 0.09f).coerceIn(1.5f, 2.8f))
+            )
+        }
+        val recoilScale = 1f + firePulse * 0.055f + upgradeFlash * 0.07f
+        val spriteHeight = r * when (tier) {
+            1 -> 2.38f
+            2 -> 2.58f
+            3 -> 2.78f
+            else -> 2.98f
+        } * recoilScale
+        val colorFilter = when {
+            upgradeFlash > 0.20f -> androidx.compose.ui.graphics.ColorFilter.tint(
+                SovereignGoldBright.copy(alpha = (upgradeFlash * 0.35f).coerceAtMost(0.40f)),
+                androidx.compose.ui.graphics.BlendMode.SrcAtop
+            )
+            firePulse > 0.25f -> androidx.compose.ui.graphics.ColorFilter.tint(
+                accent.copy(alpha = (firePulse * 0.22f).coerceAtMost(0.24f)),
+                androidx.compose.ui.graphics.BlendMode.SrcAtop
+            )
+            else -> null
+        }
+        drawBottomAnchoredSprite(
+            image = sprite,
+            footAnchor = Offset(c.x, c.y + r * 0.56f),
+            targetHeight = spriteHeight,
+            maxWidth = r * 2.85f * recoilScale,
+            alpha = alpha,
+            colorFilter = colorFilter
+        )
+    } else {
+        // Stepped 2.5D Stone/Timber Plinth Foundation
+        drawTowerPlinth25D(c, r, tier, isPlayer, faction, ink, outlineW, alpha)
 
-    // 5. Tower-Specific Vertical 2.5D Architecture & Animated Crew/Weapon
-    when (type) {
-        TowerType.ARCHER -> drawArcherTower25D(c, r, tier, isPlayer, faction, factionGlow, pixelAimAngle, firePulse, pulsePhase, ink, outlineW, alpha)
-        TowerType.ARCANE -> drawArcaneTower25D(c, r, tier, isPlayer, faction, firePulse, pulsePhase, orbitRad, ink, outlineW, alpha)
-        TowerType.FROST -> drawFrostTower25D(c, r, tier, isPlayer, faction, firePulse, pulsePhase, orbitRad, ink, outlineW, alpha)
-        TowerType.PYRE -> drawPyreTower25D(c, r, tier, isPlayer, faction, firePulse, pulsePhase, orbitRad, ink, outlineW, alpha)
-        TowerType.BOMBARD -> drawBombardTower25D(c, r, tier, isPlayer, faction, pixelAimAngle, firePulse, pulsePhase, ink, outlineW, alpha)
+        // Tower-Specific Vertical 2.5D Architecture & Animated Crew/Weapon
+        when (type) {
+            TowerType.ARCHER -> drawArcherTower25D(c, r, tier, isPlayer, faction, factionGlow, pixelAimAngle, firePulse, pulsePhase, ink, outlineW, alpha)
+            TowerType.ARCANE -> drawArcaneTower25D(c, r, tier, isPlayer, faction, firePulse, pulsePhase, orbitRad, ink, outlineW, alpha)
+            TowerType.FROST -> drawFrostTower25D(c, r, tier, isPlayer, faction, firePulse, pulsePhase, orbitRad, ink, outlineW, alpha)
+            TowerType.PYRE -> drawPyreTower25D(c, r, tier, isPlayer, faction, firePulse, pulsePhase, orbitRad, ink, outlineW, alpha)
+            TowerType.BOMBARD -> drawBombardTower25D(c, r, tier, isPlayer, faction, pixelAimAngle, firePulse, pulsePhase, ink, outlineW, alpha)
+        }
     }
 
     // 6. Golden tier stars/pips along bottom rim (1..4) + Lv.4 apex crown diamond

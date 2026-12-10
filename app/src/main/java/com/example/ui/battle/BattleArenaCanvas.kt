@@ -19,8 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -32,6 +35,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.BattleMap
@@ -45,7 +50,9 @@ import com.example.game.model.TroopEntity
 import com.example.game.model.TroopType
 import com.example.game.model.Vec2
 import com.example.game.model.VisualEffect
+import com.example.ui.battle.render.ArenaSpriteBank
 import com.example.ui.battle.render.RenderTokens
+import com.example.ui.battle.render.drawBottomAnchoredSprite
 import com.example.ui.battle.render.drawOutlinedCircle
 import com.example.ui.battle.render.drawProjectile25D
 import com.example.ui.battle.render.drawRegularPolygon
@@ -55,6 +62,7 @@ import com.example.ui.battle.render.drawTowerMiniature25D
 import com.example.ui.battle.render.drawTroop25D
 import com.example.ui.battle.render.drawTroopModel25D
 import com.example.ui.battle.render.drawVisualEffect25D
+import com.example.ui.battle.render.rememberArenaSpriteBank
 import com.example.ui.theme.ArcaneViolet
 import com.example.ui.theme.BombardEmber
 import com.example.ui.theme.CrimsonBanner
@@ -85,6 +93,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val StandardWaveAmber = Color(0xFFF59E0B)
@@ -471,6 +480,8 @@ fun BattleArenaCanvas(
         Modifier
     }
 
+    val sprites = rememberArenaSpriteBank()
+
     Canvas(
         modifier = modifier
             .fillMaxSize()
@@ -486,7 +497,8 @@ fun BattleArenaCanvas(
             isAnimating = isAnimating,
             pulsePhase = pulsePhase,
             spinPhase = spinPhase,
-            floatingTextPaint = floatingTextPaint
+            floatingTextPaint = floatingTextPaint,
+            sprites = sprites
         )
     }
 }
@@ -508,7 +520,8 @@ internal fun DrawScope.renderBattleArenaFrame(
         isAntiAlias = true
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    }
+    },
+    sprites: ArenaSpriteBank? = null
 ) {
     renderBattleArenaFrameWithDecor(
         kingdom = kingdom,
@@ -520,7 +533,8 @@ internal fun DrawScope.renderBattleArenaFrame(
         isAnimating = isAnimating,
         pulsePhase = pulsePhase,
         spinPhase = spinPhase,
-        floatingTextPaint = floatingTextPaint
+        floatingTextPaint = floatingTextPaint,
+        sprites = sprites
     )
 }
 
@@ -534,7 +548,8 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
     isAnimating: Boolean,
     pulsePhase: Float,
     spinPhase: Float,
-    floatingTextPaint: Paint
+    floatingTextPaint: Paint,
+    sprites: ArenaSpriteBank? = null
 ) {
     val isPlayer = kingdom.side == Side.PLAYER
     val buildPlots = ArenaMapLayout.buildPlots(map)
@@ -565,10 +580,27 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
             translate(left = shakeX, top = shakeY)
         }
     }) {
-        drawTerrainBackdrop(isPlayer, map, staticDecor, pulsePhase, spinPhase)
-        drawCobblestoneRoad(isPlayer, map, staticDecor)
+        val mapBackdrop = sprites?.mapBackdrop(map)
+        if (mapBackdrop != null) {
+            drawImage(
+                image = mapBackdrop,
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(
+                    size.width.roundToInt().coerceAtLeast(1),
+                    size.height.roundToInt().coerceAtLeast(1)
+                ),
+                filterQuality = FilterQuality.Medium
+            )
+            if (!isPlayer) {
+                // Subtle dusky atmospheric glaze on Rival lane so both kingdoms remain distinct at a glance
+                drawRect(color = Color(0x34160A1E))
+            }
+        } else {
+            drawTerrainBackdrop(isPlayer, map, staticDecor, pulsePhase, spinPhase)
+            drawCobblestoneRoad(isPlayer, map, staticDecor)
+        }
         drawSpawnGate(kingdom, isPlayer, map, pulsePhase, spinPhase, floatingTextPaint)
-        drawCastleFortress(kingdom, isPlayer, map, pulsePhase, spinPhase)
+        drawCastleFortress(kingdom, isPlayer, map, pulsePhase, spinPhase, sprites)
 
         // Draw range preview ring under towers so towers remain crisp on top
         if (isInteractive && selectedPlotIndex != null && selectedPlotIndex in buildPlots.indices) {
@@ -595,9 +627,17 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
             val plot = buildPlots[idx]
             val tower = kingdom.towers[idx]
             val isSelected = isInteractive && selectedPlotIndex == idx
-            drawBuildPlotBase(plot, isPlayer, isInteractive, isSelected, tower == null, pulsePhase)
+            drawBuildPlotBase(
+                plot = plot,
+                isPlayer = isPlayer,
+                isInteractive = isInteractive,
+                isSelected = isSelected,
+                isEmpty = tower == null,
+                pulsePhase = pulsePhase,
+                hasRealisticMap = mapBackdrop != null
+            )
             if (tower != null) {
-                drawTower25D(plot, tower, isPlayer, kingdom.isOvercharged, pulsePhase, spinPhase)
+                drawTower25D(plot, tower, isPlayer, kingdom.isOvercharged, pulsePhase, spinPhase, sprites)
             } else if (isSelected && previewTowerType != null) {
                 val c = toPx(plot)
                 drawTowerMiniature25D(
@@ -613,7 +653,8 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
                     orbitPhase = spinPhase,
                     alpha = 0.58f,
                     drawTierPips = false,
-                    pipUnit = unit
+                    pipUnit = unit,
+                    sprites = sprites
                 )
             }
         }
@@ -623,7 +664,7 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
             .filter { it.progress >= -0.02f }
             .sortedBy { it.position(map).y }
             .forEach { troop ->
-                drawTroop25D(troop, isPlayer, map, kingdom.isSummonsFrenzied, pulsePhase, spinPhase)
+                drawTroop25D(troop, isPlayer, map, kingdom.isSummonsFrenzied, pulsePhase, spinPhase, sprites)
             }
 
         // Draw flying 2.5D arcing projectiles
@@ -690,9 +731,10 @@ fun TowerVisualPreview(
     isPlayer: Boolean = true,
     showTierPips: Boolean = false
 ) {
+    val sprites = rememberArenaSpriteBank()
     Canvas(modifier = modifier) {
         val unit = min(size.width, size.height)
-        val baseCenter = Offset(size.width * 0.5f, size.height * if (showTierPips) 0.68f else 0.72f)
+        val baseCenter = Offset(size.width * 0.5f, size.height * if (showTierPips) 0.72f else 0.76f)
         val radius = unit * when (level.coerceIn(1, TowerType.MAX_LEVEL)) {
             1 -> 0.29f
             2 -> 0.30f
@@ -712,7 +754,8 @@ fun TowerVisualPreview(
             orbitPhase = 0.2f,
             alpha = 1f,
             drawTierPips = showTierPips,
-            pipUnit = unit * 0.85f
+            pipUnit = unit * 0.85f,
+            sprites = sprites
         )
     }
 }
@@ -728,9 +771,10 @@ fun TroopVisualPreview(
     isNeutralWave: Boolean = false,
     isPlayerSummon: Boolean = true
 ) {
+    val sprites = rememberArenaSpriteBank()
     Canvas(modifier = modifier) {
         val unit = min(size.width, size.height)
-        val footCenter = Offset(size.width * 0.50f, size.height * 0.80f)
+        val footCenter = Offset(size.width * 0.50f, size.height * 0.86f)
         val factionColor = when {
             isNeutralWave -> StandardWaveAmber
             isPlayerSummon -> RoyalAzure
@@ -742,13 +786,13 @@ fun TroopVisualPreview(
             else -> CrimsonGlow
         }
         val radius = unit * when (type) {
-            TroopType.GOBLIN_RAIDER -> 0.36f
+            TroopType.GOBLIN_RAIDER -> 0.35f
             TroopType.IRON_FOOTMAN -> 0.34f
-            TroopType.WOLF_RIDER -> 0.29f
-            TroopType.WAR_CLERIC -> 0.33f
-            TroopType.RUNE_GOLEM -> 0.32f
+            TroopType.WOLF_RIDER -> 0.31f
+            TroopType.WAR_CLERIC -> 0.32f
+            TroopType.RUNE_GOLEM -> 0.31f
             TroopType.SIEGE_RAM -> 0.29f
-            TroopType.IRON_BEHEMOTH -> 0.27f
+            TroopType.IRON_BEHEMOTH -> 0.28f
         }
 
         // Subtle tabletop pedestal glow & contact shadow so miniature pops cleanly on UI cards
@@ -777,7 +821,8 @@ fun TroopVisualPreview(
             factionGlow = factionGlow,
             isNeutralWave = isNeutralWave,
             isSlowed = false,
-            hitFlash = 0f
+            hitFlash = 0f,
+            sprites = sprites
         )
     }
 }
@@ -792,12 +837,30 @@ fun BattleMapThumbnail(
     modifier: Modifier = Modifier,
     isSelected: Boolean = false
 ) {
+    val sprites = rememberArenaSpriteBank()
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 2f || h <= 2f) return@Canvas
         val unit = min(w, h)
         val corner = CornerRadius(unit * 0.14f, unit * 0.14f)
+
+        val backdrop = sprites?.mapBackdrop(map)
+        if (backdrop != null) {
+            drawImage(
+                image = backdrop,
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+                filterQuality = FilterQuality.Medium
+            )
+            // Subtle edge vignette & selection frame
+            drawRoundRect(
+                color = if (isSelected) SovereignGoldBright else Color(0x88000000),
+                cornerRadius = corner,
+                style = Stroke(width = if (isSelected) 3.2f else 1.5f)
+            )
+            return@Canvas
+        }
 
         val padX = w * 0.08f
         val padY = h * 0.11f
@@ -2511,7 +2574,8 @@ private fun DrawScope.drawCastleFortress(
     isPlayer: Boolean,
     map: BattleMap,
     pulsePhase: Float,
-    spinPhase: Float
+    spinPhase: Float,
+    sprites: ArenaSpriteBank? = null
 ) {
     val rawCenter = toPx(ArenaMapLayout.castleGate(map))
     val unit = min(size.width, size.height)
@@ -2563,6 +2627,51 @@ private fun DrawScope.drawCastleFortress(
         topLeft = Offset(center.x - castleW * 0.64f + 2f, center.y + castleH * 0.22f),
         size = Size(castleW * 1.32f, castleH * 0.52f)
     )
+
+    val castleSprite = sprites?.castleSprite(isPlayer)
+    if (castleSprite != null) {
+        val hitFilter = if (kingdom.castleHitFlash > 0.15f) {
+            ColorFilter.tint(
+                CrimsonBanner.copy(alpha = (kingdom.castleHitFlash * 0.45f).coerceAtMost(0.45f)),
+                BlendMode.SrcAtop
+            )
+        } else {
+            null
+        }
+        drawBottomAnchoredSprite(
+            image = castleSprite,
+            footAnchor = Offset(center.x, center.y + castleH * 0.68f),
+            targetHeight = castleH * 1.68f,
+            maxWidth = castleW * 1.72f,
+            colorFilter = hitFilter
+        )
+        // Rising smoke & embers when heavily damaged
+        if (hpRatio < 0.60f) {
+            val smokeCount = if (hpRatio < 0.30f) 4 else 2
+            for (i in 0 until smokeCount) {
+                val cycle = (spinPhase * 0.8f + i * 0.28f) % 1f
+                val sx = center.x + (i - (smokeCount - 1) * 0.5f) * castleW * 0.25f + sin(cycle * 5f + i) * unit * 0.015f
+                val sy = center.y - castleH * 0.35f - cycle * unit * 0.12f
+                val sAlpha = (1f - cycle).coerceIn(0f, 1f) * 0.55f
+                drawCircle(
+                    color = Color(0xFF1F2430).copy(alpha = sAlpha),
+                    radius = unit * (0.016f + cycle * 0.022f),
+                    center = Offset(sx, sy)
+                )
+            }
+        }
+        if (hpRatio < 0.30f) {
+            for (i in 0 until 4) {
+                val cycle = (spinPhase * 1.4f + i * 0.25f) % 1f
+                val ex = center.x + (i - 1.5f) * castleW * 0.24f + cos(cycle * 6f + i) * unit * 0.012f
+                val ey = center.y - castleH * 0.28f - cycle * unit * 0.12f
+                val eAlpha = (1f - cycle).coerceIn(0f, 1f)
+                drawCircle(color = BombardEmber.copy(alpha = eAlpha * 0.9f), radius = unit * 0.009f, center = Offset(ex, ey))
+                drawCircle(color = SovereignGoldBright.copy(alpha = eAlpha), radius = unit * 0.0045f, center = Offset(ex, ey))
+            }
+        }
+        return
+    }
 
     // 2. Elevated central keep donjon rising behind curtain wall
     val keepW = castleW * 0.44f
@@ -3013,7 +3122,8 @@ private fun DrawScope.drawBuildPlotBase(
     isInteractive: Boolean,
     isSelected: Boolean,
     isEmpty: Boolean,
-    pulsePhase: Float
+    pulsePhase: Float,
+    hasRealisticMap: Boolean = false
 ) {
     val c = toPx(plot)
     val unit = min(size.width, size.height)
@@ -3025,7 +3135,7 @@ private fun DrawScope.drawBuildPlotBase(
         val gRx = padRx * (1.32f + 0.07f * pulsePhase)
         val gRy = padRy * (1.32f + 0.07f * pulsePhase)
         drawOval(
-            color = SovereignGold.copy(alpha = 0.28f + 0.16f * pulsePhase),
+            color = SovereignGold.copy(alpha = 0.30f + 0.16f * pulsePhase),
             topLeft = Offset(c.x - gRx, c.y - gRy + padRy * 0.10f),
             size = Size(gRx * 2f, gRy * 2f)
         )
@@ -3033,10 +3143,35 @@ private fun DrawScope.drawBuildPlotBase(
         val gRx = padRx * (1.16f + 0.05f * pulsePhase)
         val gRy = padRy * (1.16f + 0.05f * pulsePhase)
         drawOval(
-            color = SovereignGold.copy(alpha = 0.14f + 0.10f * pulsePhase),
+            color = SovereignGold.copy(alpha = 0.16f + 0.10f * pulsePhase),
             topLeft = Offset(c.x - gRx, c.y - gRy + padRy * 0.10f),
             size = Size(gRx * 2f, gRy * 2f)
         )
+    }
+
+    if (hasRealisticMap) {
+        // The realistic map already paints carved circular stone foundations at exact plot coordinates.
+        // Draw only crisp interactive rim highlights and an empty-plot build '+' cue.
+        if (isSelected) {
+            drawOval(
+                color = SovereignGoldBright.copy(alpha = 0.92f),
+                topLeft = Offset(c.x - padRx * 1.06f, c.y - padRy * 1.06f),
+                size = Size(padRx * 2.12f, padRy * 2.12f),
+                style = Stroke(width = 2.6f)
+            )
+        } else if (isInteractive && isEmpty) {
+            drawOval(
+                color = SovereignGold.copy(alpha = 0.52f + 0.24f * pulsePhase),
+                topLeft = Offset(c.x - padRx * 0.96f, c.y - padRy * 0.96f),
+                size = Size(padRx * 1.92f, padRy * 1.92f),
+                style = Stroke(width = 1.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+            )
+            val plusArm = padRx * 0.28f
+            val plusColor = SovereignGoldBright.copy(alpha = 0.72f + 0.22f * pulsePhase)
+            drawLine(plusColor, Offset(c.x - plusArm, c.y), Offset(c.x + plusArm, c.y), strokeWidth = 2.6f, cap = StrokeCap.Round)
+            drawLine(plusColor, Offset(c.x, c.y - plusArm * 0.75f), Offset(c.x, c.y + plusArm * 0.75f), strokeWidth = 2.6f, cap = StrokeCap.Round)
+        }
+        return
     }
 
     // 1. Warm earth verge & cast drop shadow beneath 2.5D flagstone foundation

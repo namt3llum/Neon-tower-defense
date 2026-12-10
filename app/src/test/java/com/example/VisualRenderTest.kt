@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.test.core.app.ApplicationProvider
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.BattleMap
 import com.example.game.model.EffectKind
@@ -28,6 +29,7 @@ import com.example.game.model.TroopEntity
 import com.example.game.model.TroopType
 import com.example.game.model.Vec2
 import com.example.game.model.VisualEffect
+import com.example.ui.battle.render.ArenaSpriteBank
 import com.example.ui.battle.render.drawTowerMiniature25D
 import com.example.ui.battle.render.drawTroopModel25D
 import com.example.ui.battle.renderBattleArenaFrame
@@ -36,6 +38,7 @@ import com.example.ui.theme.PlayerMeadowLight
 import com.example.ui.theme.PlayerMeadowMid
 import com.example.ui.theme.PlayerRoadEdge
 import com.example.ui.theme.PlayerRoadFill
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,6 +52,9 @@ import java.io.FileOutputStream
 @Config(sdk = [36])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class VisualRenderTest {
+
+    private fun loadSprites(): ArenaSpriteBank =
+        ArenaSpriteBank.getOrLoad(ApplicationProvider.getApplicationContext())
 
     private fun renderBitmap(
         width: Int,
@@ -96,7 +102,27 @@ class VisualRenderTest {
     }
 
     @Test
+    fun `all 39 realistic sprites and map backdrops decode cleanly`() {
+        val sprites = loadSprites()
+        for (type in TowerType.entries) {
+            for (lv in 1..TowerType.MAX_LEVEL) {
+                assertNotNull("Missing tower sprite for $type Lv.$lv", sprites.towerSprite(type, lv))
+            }
+        }
+        for (type in TroopType.entries) {
+            assertNotNull("Missing wave troop sprite for $type", sprites.troopSprite(type, isNeutralWave = true))
+            assertNotNull("Missing summoned troop sprite for $type", sprites.troopSprite(type, isNeutralWave = false))
+        }
+        assertNotNull("Missing player castle sprite", sprites.castleSprite(isPlayer = true))
+        assertNotNull("Missing rival castle sprite", sprites.castleSprite(isPlayer = false))
+        for (map in BattleMap.entries) {
+            assertNotNull("Missing map backdrop for $map", sprites.mapBackdrop(map))
+        }
+    }
+
+    @Test
     fun `render all 5 towers across 4 tiers sprite sheet`() {
+        val sprites = loadSprites()
         val labelPaint = Paint().apply {
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
@@ -162,7 +188,8 @@ class VisualRenderTest {
                         orbitPhase = 0.3f,
                         alpha = 1f,
                         drawTierPips = true,
-                        pipUnit = 420f
+                        pipUnit = 420f,
+                        sprites = sprites
                     )
 
                     val caption = "${type.title} Lv.$level"
@@ -178,13 +205,14 @@ class VisualRenderTest {
 
     @Test
     fun `render all 5 troops and status variants sprite sheet`() {
+        val sprites = loadSprites()
         val labelPaint = Paint().apply {
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textSize = 22f
+            textSize = 20f
         }
-        val bitmap = renderBitmap(width = 1250, height = 560, fileName = "sheet_troops.png") {
+        val bitmap = renderBitmap(width = 1400, height = 580, fileName = "sheet_troops.png") {
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(PlayerMeadowMid, PlayerMeadowDeep)
@@ -209,49 +237,47 @@ class VisualRenderTest {
             val colW = size.width / types.size
             types.forEachIndexed { idx, type ->
                 val cx = colW * (idx + 0.5f)
-                // Row 1: Normal marching right
-                val y1 = rowCenters[0] + 24f
+                // Row 1: Automatic Wave Ashen Raiders
+                val y1 = rowCenters[0] + 34f
                 drawTroopModel25D(
                     footCenter = Offset(cx, y1),
                     radius = 44f,
                     type = type,
                     facingRight = true,
                     walkPhase = 0.7f,
-                    factionColor = Color(0xFF3B82F6),
-                    factionGlow = Color(0xFF60A5FA),
-                    isNeutralWave = idx % 2 == 0,
+                    factionColor = Color(0xFFF59E0B),
+                    factionGlow = Color(0xFFFDE68A),
+                    isNeutralWave = true,
                     isSlowed = false,
-                    hitFlash = 0f
+                    hitFlash = 0f,
+                    sprites = sprites
                 )
+                val waveTag = "WAVE: ${type.shortName}"
                 labelPaint.color = Color(0xFF0B0F1A).toArgb()
-                drawContext.canvas.nativeCanvas.drawText(type.title, cx + 1.5f, y1 - 102f + 1.5f, labelPaint)
+                drawContext.canvas.nativeCanvas.drawText(waveTag, cx + 1.5f, y1 - 118f + 1.5f, labelPaint)
                 labelPaint.color = Color(0xFFFDF3D6).toArgb()
-                drawContext.canvas.nativeCanvas.drawText(type.title, cx, y1 - 102f, labelPaint)
+                drawContext.canvas.nativeCanvas.drawText(waveTag, cx, y1 - 118f, labelPaint)
 
-                // Row 2: Mirrored / Crimson Rival & Frost variants
-                val y2 = rowCenters[1] + 24f
-                val isSlowed = idx == 2
+                // Row 2: Player-Summoned War-Forged Champions
+                val y2 = rowCenters[1] + 34f
                 drawTroopModel25D(
                     footCenter = Offset(cx, y2),
-                    radius = 46f,
+                    radius = 44f,
                     type = type,
-                    facingRight = idx % 2 == 0,
-                    walkPhase = 2.1f,
-                    factionColor = Color(0xFFEF4444),
-                    factionGlow = Color(0xFFF87171),
+                    facingRight = true,
+                    walkPhase = 1.6f,
+                    factionColor = Color(0xFF3B82F6),
+                    factionGlow = Color(0xFF60A5FA),
                     isNeutralWave = false,
-                    isSlowed = isSlowed,
-                    hitFlash = if (idx == 4) 0.5f else 0f
+                    isSlowed = false,
+                    hitFlash = 0f,
+                    sprites = sprites
                 )
-                val tag = when (idx) {
-                    2 -> "RIVAL + FROST"
-                    4 -> "RIVAL + HIT"
-                    else -> if (idx % 2 == 0) "RIVAL RIGHT" else "RIVAL LEFT"
-                }
+                val summonTag = "SUMMON: ${type.shortName}"
                 labelPaint.color = Color(0xFF0B0F1A).toArgb()
-                drawContext.canvas.nativeCanvas.drawText(tag, cx + 1.5f, y2 - 102f + 1.5f, labelPaint)
-                labelPaint.color = Color(0xFFFFD875).toArgb()
-                drawContext.canvas.nativeCanvas.drawText(tag, cx, y2 - 102f, labelPaint)
+                drawContext.canvas.nativeCanvas.drawText(summonTag, cx + 1.5f, y2 - 118f + 1.5f, labelPaint)
+                labelPaint.color = Color(0xFF93C5FD).toArgb()
+                drawContext.canvas.nativeCanvas.drawText(summonTag, cx, y2 - 118f, labelPaint)
             }
         }
         assertRichBitmap(bitmap, "sheet_troops")
@@ -259,6 +285,7 @@ class VisualRenderTest {
 
     @Test
     fun `render full combat battlefields across all 3 maps`() {
+        val sprites = loadSprites()
         val mapsToRender = listOf(
             Triple(BattleMap.KINGSROAD_CROSSING, Side.PLAYER, "arena_kingsroad_player.png"),
             Triple(BattleMap.TWIN_SWITCHBACK, Side.PLAYER, "arena_switchback_player.png"),
@@ -281,9 +308,9 @@ class VisualRenderTest {
             val troops = listOf(
                 TroopEntity(1L, TroopType.GOBLIN_RAIDER, progress = 0.14f, hp = 55f, maxHp = 80f, walkPhase = 1.2f, isNeutralWave = true),
                 TroopEntity(2L, TroopType.IRON_FOOTMAN, progress = 0.30f, hp = 140f, maxHp = 210f, walkPhase = 2.4f, isNeutralWave = false, burnDps = 12f, burnTimer = 2f),
-                TroopEntity(3L, TroopType.WOLF_RIDER, progress = 0.46f, hp = 110f, maxHp = 150f, walkPhase = 0.6f, slowFactor = 0.55f, slowTimer = 2f),
-                TroopEntity(4L, TroopType.RUNE_GOLEM, progress = 0.62f, hp = 520f, maxHp = 780f, walkPhase = 1.8f, isBoss = true),
-                TroopEntity(5L, TroopType.SIEGE_RAM, progress = 0.78f, hp = 290f, maxHp = 420f, walkPhase = 3.1f, isNeutralWave = false)
+                TroopEntity(3L, TroopType.WOLF_RIDER, progress = 0.46f, hp = 110f, maxHp = 150f, walkPhase = 0.6f, isNeutralWave = true, slowFactor = 0.55f, slowTimer = 2f),
+                TroopEntity(4L, TroopType.IRON_BEHEMOTH, progress = 0.62f, hp = 1200f, maxHp = 1500f, walkPhase = 1.8f, isNeutralWave = false, isBoss = true),
+                TroopEntity(5L, TroopType.SIEGE_RAM, progress = 0.78f, hp = 590f, maxHp = 740f, walkPhase = 3.1f, isNeutralWave = false)
             )
 
             val p0 = plots[0]
@@ -334,8 +361,8 @@ class VisualRenderTest {
                 gold = 240,
                 baseIncomePerTick = 12,
                 summonedIncomeBonus = 26,
-                castleHp = 18,
-                maxCastleHp = 20,
+                castleHp = 30,
+                maxCastleHp = 35,
                 towers = towers,
                 troops = troops,
                 projectiles = projectiles,
@@ -352,7 +379,8 @@ class VisualRenderTest {
                     previewTowerType = null,
                     isAnimating = true,
                     pulsePhase = 0.55f,
-                    spinPhase = 0.32f
+                    spinPhase = 0.32f,
+                    sprites = sprites
                 )
             }
             assertRichBitmap(bitmap, fileName)

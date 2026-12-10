@@ -45,7 +45,8 @@ internal fun DrawScope.drawTroop25D(
     map: BattleMap,
     isSummonsFrenzied: Boolean,
     pulsePhase: Float,
-    spinPhase: Float
+    spinPhase: Float,
+    sprites: ArenaSpriteBank? = null
 ) {
     val base = toPx(troop.position(map))
     val unit = min(size.width, size.height)
@@ -107,22 +108,22 @@ internal fun DrawScope.drawTroop25D(
         )
     } else if (troop.isNeutralWave) {
         drawOval(
-            color = RenderTokens.StandardWaveAmber.copy(alpha = 0.85f),
-            topLeft = Offset(base.x - r * 1.15f, ringY - r * 0.50f),
-            size = Size(r * 2.30f, r * 1.00f),
-            style = Stroke(width = 2.0f)
+            color = RenderTokens.StandardWaveAmber.copy(alpha = 0.72f),
+            topLeft = Offset(base.x - r * 1.10f, ringY - r * 0.46f),
+            size = Size(r * 2.20f, r * 0.92f),
+            style = Stroke(width = 1.8f)
         )
     } else {
         drawOval(
-            color = teamGlow.copy(alpha = 0.24f + 0.14f * pulsePhase),
-            topLeft = Offset(base.x - r * 1.44f, ringY - r * 0.64f),
-            size = Size(r * 2.88f, r * 1.28f)
+            color = teamGlow.copy(alpha = 0.28f + 0.14f * pulsePhase),
+            topLeft = Offset(base.x - r * 1.48f, ringY - r * 0.66f),
+            size = Size(r * 2.96f, r * 1.32f)
         )
         drawOval(
             color = teamColor,
-            topLeft = Offset(base.x - r * 1.22f, ringY - r * 0.54f),
-            size = Size(r * 2.44f, r * 1.08f),
-            style = Stroke(width = 2.4f)
+            topLeft = Offset(base.x - r * 1.24f, ringY - r * 0.56f),
+            size = Size(r * 2.48f, r * 1.12f),
+            style = Stroke(width = 2.5f)
         )
     }
 
@@ -148,7 +149,8 @@ internal fun DrawScope.drawTroop25D(
         factionGlow = teamGlow,
         isNeutralWave = troop.isNeutralWave,
         isSlowed = troop.isSlowed,
-        hitFlash = troop.hitFlashTimer
+        hitFlash = troop.hitFlashTimer,
+        sprites = sprites
     )
 
     // 4a. Burning flames when ignited by Pyre Spire
@@ -276,7 +278,8 @@ internal fun DrawScope.drawTroopModel25D(
     factionGlow: Color,
     isNeutralWave: Boolean,
     isSlowed: Boolean,
-    hitFlash: Float
+    hitFlash: Float,
+    sprites: ArenaSpriteBank? = null
 ) {
     val r = radius
     val flash = hitFlash > 0.25f
@@ -289,6 +292,44 @@ internal fun DrawScope.drawTroopModel25D(
         TroopType.IRON_BEHEMOTH -> stride * 2.5f
         TroopType.RUNE_GOLEM -> stride * 3.5f
         else -> stride * 5.5f
+    }
+
+    val sprite = sprites?.troopSprite(type, isNeutralWave)
+    if (sprite != null) {
+        val targetHeight = r * when (type) {
+            TroopType.GOBLIN_RAIDER -> 2.30f
+            TroopType.IRON_FOOTMAN -> 2.45f
+            TroopType.WOLF_RIDER -> 2.45f
+            TroopType.WAR_CLERIC -> 2.60f
+            TroopType.RUNE_GOLEM -> 2.72f
+            TroopType.SIEGE_RAM -> 2.75f
+            TroopType.IRON_BEHEMOTH -> 2.95f
+        }
+        val colorFilter = when {
+            flash -> androidx.compose.ui.graphics.ColorFilter.tint(
+                Color.White.copy(alpha = 0.58f),
+                androidx.compose.ui.graphics.BlendMode.SrcAtop
+            )
+            isSlowed -> androidx.compose.ui.graphics.ColorFilter.tint(
+                FrostCyan.copy(alpha = 0.34f),
+                androidx.compose.ui.graphics.BlendMode.SrcAtop
+            )
+            !isNeutralWave && factionColor == CrimsonBanner -> androidx.compose.ui.graphics.ColorFilter.tint(
+                CrimsonBanner.copy(alpha = 0.16f),
+                androidx.compose.ui.graphics.BlendMode.SrcAtop
+            )
+            else -> null
+        }
+        drawBottomAnchoredSprite(
+            image = sprite,
+            footAnchor = Offset(footCenter.x, footCenter.y + r * 0.08f),
+            targetHeight = targetHeight,
+            maxWidth = targetHeight * 1.40f,
+            flipHorizontal = !facingRight,
+            tiltDegrees = tiltDeg * 0.72f,
+            colorFilter = colorFilter
+        )
+        return
     }
 
     withTransform({
