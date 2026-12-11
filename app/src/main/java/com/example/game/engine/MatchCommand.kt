@@ -3,6 +3,7 @@ package com.example.game.engine
 import com.example.game.model.BattleState
 import com.example.game.model.CommanderPower
 import com.example.game.model.Side
+import com.example.game.model.TowerBranch
 import com.example.game.model.TowerType
 import com.example.game.model.TroopType
 
@@ -22,7 +23,8 @@ sealed interface MatchCommand {
 
     data class UpgradeTower(
         override val side: Side,
-        val slotIndex: Int
+        val slotIndex: Int,
+        val branch: TowerBranch = TowerBranch.A
     ) : MatchCommand
 
     data class SellTower(

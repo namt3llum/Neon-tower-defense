@@ -231,14 +231,14 @@ class BastionViewModel(
         }
     }
 
-    fun upgradeSelectedTower() {
+    fun upgradeSelectedTower(branch: com.example.game.model.TowerBranch = com.example.game.model.TowerBranch.A) {
         var upgradedLevel: Int? = null
         _battleState.update { state ->
             upgradedLevel = null
             if (state == null || state.isFinished || state.isPaused) return@update state
             val plot = state.selectedPlotIndex ?: return@update state
             val prevLevel = state.player.towers[plot]?.level
-            val updated = simulation.applyCommand(state, MatchCommand.UpgradeTower(Side.PLAYER, plot))
+            val updated = simulation.applyCommand(state, MatchCommand.UpgradeTower(Side.PLAYER, plot, branch))
             val newLevel = updated.player.towers[plot]?.level
             if (prevLevel != null && newLevel != null && newLevel > prevLevel) {
                 upgradedLevel = newLevel

@@ -127,10 +127,11 @@ class TacticalAiCommander(
                 val upgradeCandidate = pickAffordableUpgrade(projectedTowers.values, projectedGold)
                 if (upgradeCandidate != null) {
                     val cost = upgradeCandidate.type.upgradeCostFrom(upgradeCandidate.level)!!
-                    commands.add(MatchCommand.UpgradeTower(Side.RIVAL, upgradeCandidate.slotIndex))
+                    val branch = pickUpgradeBranch(upgradeCandidate, hasArmoredThreat)
+                    commands.add(MatchCommand.UpgradeTower(Side.RIVAL, upgradeCandidate.slotIndex, branch))
                     projectedGold -= cost
                     projectedTowers[upgradeCandidate.slotIndex] =
-                        upgradeCandidate.copy(level = upgradeCandidate.level + 1)
+                        upgradeCandidate.copy(level = upgradeCandidate.level + 1, branch = branch)
                     actionsUsed++
                     if (actionsUsed >= maxActions) return commands
                 }
@@ -240,11 +241,23 @@ class TacticalAiCommander(
         if (projectedGold >= 150 && actionsUsed < maxActions) {
             val candidate = pickAffordableUpgrade(projectedTowers.values, projectedGold)
             if (candidate != null) {
-                commands.add(MatchCommand.UpgradeTower(Side.RIVAL, candidate.slotIndex))
+                val branch = pickUpgradeBranch(candidate, hasArmoredThreat)
+                commands.add(MatchCommand.UpgradeTower(Side.RIVAL, candidate.slotIndex, branch))
             }
         }
 
         return commands
+    }
+
+    private fun pickUpgradeBranch(tower: TowerEntity, hasArmoredThreat: Boolean): com.example.game.model.TowerBranch {
+        if (tower.level + 1 < TowerType.MAX_LEVEL) return tower.branch
+        return if (hasArmoredThreat) {
+            // Favor anti-armor/boss specialists (Venom, Void Beam, Brittle, Seismic, Solar)
+            if (random.nextFloat() < 0.70f) com.example.game.model.TowerBranch.B else com.example.game.model.TowerBranch.A
+        } else {
+            // Favor AoE/volley/swarm clearers (3-Volley, 5-Chain, Deep Freeze, Cluster, Inferno)
+            if (random.nextFloat() < 0.65f) com.example.game.model.TowerBranch.A else com.example.game.model.TowerBranch.B
+        }
     }
 
     private fun estimateTowerPower(towers: Collection<TowerEntity>): Float {

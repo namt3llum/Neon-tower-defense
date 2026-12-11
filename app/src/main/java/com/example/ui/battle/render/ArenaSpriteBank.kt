@@ -17,29 +17,70 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.example.R
 import com.example.game.model.BattleMap
+import com.example.game.model.TowerBranch
 import com.example.game.model.TowerType
 import com.example.game.model.TroopType
+import kotlin.math.PI
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * Process-wide cached bank of realistic 2.5D raster sprites (towers Lv.1-4, distinct Automatic Wave
- * vs. Summoned Champion troops, Player/Rival castles, and exact-aligned battlefield maps).
+ * Process-wide cached bank of realistic 2.5D raster sprites:
+ * - 25 tower sprites (Lv.1-3 + Lv.4 Branch A & Branch B specializations across all 5 towers)
+ * - 14 unique troops (7 Automatic Wave Ashen Raiders + 7 Summoned War-Forged Champions) each
+ *   with a fluid 3-frame walk-cycle strip (42 animation frames)
+ * - 2 castle fortresses & 3 exact-aligned photorealistic battlefield maps.
  *
  * Decoding happens lazily once per process so 60 FPS Canvas frames allocate zero bitmaps.
  */
 class ArenaSpriteBank private constructor(
     private val towers: Map<Pair<TowerType, Int>, ImageBitmap>,
+    private val lv4BranchBTowers: Map<TowerType, ImageBitmap>,
     private val waveTroops: Map<TroopType, ImageBitmap>,
     private val summonTroops: Map<TroopType, ImageBitmap>,
+    private val waveWalkFrames: Map<TroopType, List<ImageBitmap>>,
+    private val summonWalkFrames: Map<TroopType, List<ImageBitmap>>,
     private val playerCastle: ImageBitmap?,
     private val rivalCastle: ImageBitmap?,
     private val mapBackdrops: Map<BattleMap, ImageBitmap>
 ) {
-    fun towerSprite(type: TowerType, level: Int): ImageBitmap? =
-        towers[type to level.coerceIn(1, TowerType.MAX_LEVEL)]
+    fun towerSprite(type: TowerType, level: Int, branch: TowerBranch = TowerBranch.A): ImageBitmap? {
+        val clamped = level.coerceIn(1, TowerType.MAX_LEVEL)
+        if (clamped >= TowerType.MAX_LEVEL && branch == TowerBranch.B) {
+            lv4BranchBTowers[type]?.let { return it }
+        }
+        return towers[type to clamped]
+    }
 
     fun troopSprite(type: TroopType, isNeutralWave: Boolean): ImageBitmap? =
         if (isNeutralWave) waveTroops[type] else summonTroops[type]
+
+    /**
+     * Returns the current stride frame from the unit's 3-frame walk cycle using a smooth 4-beat
+     * ping-pong loop (0 -> 1 -> 2 -> 1) synced to [walkPhase]. Falls back to the static sprite.
+     */
+    fun troopWalkSprite(type: TroopType, isNeutralWave: Boolean, walkPhase: Float): ImageBitmap? {
+        val frames = if (isNeutralWave) waveWalkFrames[type] else summonWalkFrames[type]
+        if (!frames.isNullOrEmpty()) {
+            if (frames.size >= 3) {
+                // One full stride cycle per 2*PI of walkPhase -> 4 beats: [0, 1, 2, 1]
+                val cyclePos = ((walkPhase / (2.0 * PI)).toFloat() % 1f + 1f) % 1f
+                val beat = floor(cyclePos * 4f).toInt().coerceIn(0, 3)
+                val frameIndex = when (beat) {
+                    0 -> 0
+                    1 -> 1
+                    2 -> 2
+                    else -> 1
+                }
+                return frames[frameIndex]
+            }
+            return frames.first()
+        }
+        return troopSprite(type, isNeutralWave)
+    }
+
+    fun walkFrameCount(type: TroopType, isNeutralWave: Boolean): Int =
+        (if (isNeutralWave) waveWalkFrames[type] else summonWalkFrames[type])?.size ?: 0
 
     fun castleSprite(isPlayer: Boolean): ImageBitmap? =
         if (isPlayer) playerCastle else rivalCastle
@@ -71,6 +112,9 @@ class ArenaSpriteBank private constructor(
                     BitmapFactory.decodeResource(res, id, opts)?.asImageBitmap()
                 }.getOrNull()
 
+            fun decodeList(vararg ids: Int): List<ImageBitmap> =
+                ids.toList().mapNotNull { decode(it) }
+
             val towerMap = buildMap<Pair<TowerType, Int>, ImageBitmap> {
                 fun putTower(type: TowerType, lv: Int, @DrawableRes id: Int) {
                     decode(id)?.let { put(type to lv, it) }
@@ -101,6 +145,14 @@ class ArenaSpriteBank private constructor(
                 putTower(TowerType.PYRE, 4, R.drawable.sprite_tower_pyre_lv4)
             }
 
+            val branchBMap = buildMap<TowerType, ImageBitmap> {
+                decode(R.drawable.sprite_tower_archer_lv4_b)?.let { put(TowerType.ARCHER, it) }
+                decode(R.drawable.sprite_tower_arcane_lv4_b)?.let { put(TowerType.ARCANE, it) }
+                decode(R.drawable.sprite_tower_frost_lv4_b)?.let { put(TowerType.FROST, it) }
+                decode(R.drawable.sprite_tower_bombard_lv4_b)?.let { put(TowerType.BOMBARD, it) }
+                decode(R.drawable.sprite_tower_pyre_lv4_b)?.let { put(TowerType.PYRE, it) }
+            }
+
             val waveMap = buildMap<TroopType, ImageBitmap> {
                 decode(R.drawable.sprite_troop_wave_goblin)?.let { put(TroopType.GOBLIN_RAIDER, it) }
                 decode(R.drawable.sprite_troop_wave_footman)?.let { put(TroopType.IRON_FOOTMAN, it) }
@@ -121,6 +173,26 @@ class ArenaSpriteBank private constructor(
                 decode(R.drawable.sprite_troop_summon_iron_behemoth)?.let { put(TroopType.IRON_BEHEMOTH, it) }
             }
 
+            val waveWalk = mapOf(
+                TroopType.GOBLIN_RAIDER to decodeList(R.drawable.sprite_troop_wave_goblin_w0, R.drawable.sprite_troop_wave_goblin_w1, R.drawable.sprite_troop_wave_goblin_w2),
+                TroopType.IRON_FOOTMAN to decodeList(R.drawable.sprite_troop_wave_footman_w0, R.drawable.sprite_troop_wave_footman_w1, R.drawable.sprite_troop_wave_footman_w2),
+                TroopType.WOLF_RIDER to decodeList(R.drawable.sprite_troop_wave_wolf_rider_w0, R.drawable.sprite_troop_wave_wolf_rider_w1, R.drawable.sprite_troop_wave_wolf_rider_w2),
+                TroopType.WAR_CLERIC to decodeList(R.drawable.sprite_troop_wave_war_cleric_w0, R.drawable.sprite_troop_wave_war_cleric_w1, R.drawable.sprite_troop_wave_war_cleric_w2),
+                TroopType.RUNE_GOLEM to decodeList(R.drawable.sprite_troop_wave_rune_golem_w0, R.drawable.sprite_troop_wave_rune_golem_w1, R.drawable.sprite_troop_wave_rune_golem_w2),
+                TroopType.SIEGE_RAM to decodeList(R.drawable.sprite_troop_wave_siege_ram_w0, R.drawable.sprite_troop_wave_siege_ram_w1, R.drawable.sprite_troop_wave_siege_ram_w2),
+                TroopType.IRON_BEHEMOTH to decodeList(R.drawable.sprite_troop_wave_iron_behemoth_w0, R.drawable.sprite_troop_wave_iron_behemoth_w1, R.drawable.sprite_troop_wave_iron_behemoth_w2)
+            ).filterValues { it.isNotEmpty() }
+
+            val summonWalk = mapOf(
+                TroopType.GOBLIN_RAIDER to decodeList(R.drawable.sprite_troop_summon_goblin_w0, R.drawable.sprite_troop_summon_goblin_w1, R.drawable.sprite_troop_summon_goblin_w2),
+                TroopType.IRON_FOOTMAN to decodeList(R.drawable.sprite_troop_summon_footman_w0, R.drawable.sprite_troop_summon_footman_w1, R.drawable.sprite_troop_summon_footman_w2),
+                TroopType.WOLF_RIDER to decodeList(R.drawable.sprite_troop_summon_wolf_rider_w0, R.drawable.sprite_troop_summon_wolf_rider_w1, R.drawable.sprite_troop_summon_wolf_rider_w2),
+                TroopType.WAR_CLERIC to decodeList(R.drawable.sprite_troop_summon_war_cleric_w0, R.drawable.sprite_troop_summon_war_cleric_w1, R.drawable.sprite_troop_summon_war_cleric_w2),
+                TroopType.RUNE_GOLEM to decodeList(R.drawable.sprite_troop_summon_rune_golem_w0, R.drawable.sprite_troop_summon_rune_golem_w1, R.drawable.sprite_troop_summon_rune_golem_w2),
+                TroopType.SIEGE_RAM to decodeList(R.drawable.sprite_troop_summon_siege_ram_w0, R.drawable.sprite_troop_summon_siege_ram_w1, R.drawable.sprite_troop_summon_siege_ram_w2),
+                TroopType.IRON_BEHEMOTH to decodeList(R.drawable.sprite_troop_summon_iron_behemoth_w0, R.drawable.sprite_troop_summon_iron_behemoth_w1, R.drawable.sprite_troop_summon_iron_behemoth_w2)
+            ).filterValues { it.isNotEmpty() }
+
             val maps = buildMap<BattleMap, ImageBitmap> {
                 decode(R.drawable.bg_map_kingsroad)?.let { put(BattleMap.KINGSROAD_CROSSING, it) }
                 decode(R.drawable.bg_map_switchback)?.let { put(BattleMap.TWIN_SWITCHBACK, it) }
@@ -129,8 +201,11 @@ class ArenaSpriteBank private constructor(
 
             return ArenaSpriteBank(
                 towers = towerMap,
+                lv4BranchBTowers = branchBMap,
                 waveTroops = waveMap,
                 summonTroops = summonMap,
+                waveWalkFrames = waveWalk,
+                summonWalkFrames = summonWalk,
                 playerCastle = decode(R.drawable.sprite_castle_player),
                 rivalCastle = decode(R.drawable.sprite_castle_rival),
                 mapBackdrops = maps

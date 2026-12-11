@@ -52,7 +52,7 @@ internal fun DrawScope.drawTower25D(
         1 -> 0.060f
         2 -> 0.065f
         3 -> 0.071f
-        else -> 0.077f
+        else -> 0.082f
     }
     if (isOvercharged) {
         drawOverchargeTowerAura(c, r, pulsePhase, spinPhase)
@@ -71,7 +71,8 @@ internal fun DrawScope.drawTower25D(
         alpha = 1f,
         drawTierPips = true,
         pipUnit = unit,
-        sprites = sprites
+        sprites = sprites,
+        branch = tower.branch
     )
     if (isOvercharged) {
         drawOverchargeSparks(c, r, spinPhase)
@@ -111,6 +112,14 @@ private fun DrawScope.drawOverchargeSparks(center: Offset, r: Float, spinPhase: 
     }
 }
 
+private fun lv4BranchAuraColor(type: TowerType, branch: com.example.game.model.TowerBranch): Color = when (type) {
+    TowerType.ARCHER -> if (branch == com.example.game.model.TowerBranch.B) Color(0xFF22C55E) else SovereignGoldBright
+    TowerType.ARCANE -> if (branch == com.example.game.model.TowerBranch.B) Color(0xFFE11D48) else ArcaneViolet
+    TowerType.FROST -> if (branch == com.example.game.model.TowerBranch.B) Color(0xFF38BDF8) else Color(0xFFBAE6FD)
+    TowerType.BOMBARD -> if (branch == com.example.game.model.TowerBranch.B) Color(0xFFF59E0B) else BombardEmber
+    TowerType.PYRE -> if (branch == com.example.game.model.TowerBranch.B) Color(0xFFFEF08A) else PyreFlame
+}
+
 /**
  * Shared 2.5D architectural miniature renderer used both on the live battlefield and in
  * [com.example.ui.battle.TowerVisualPreview] (Build Dock, Inspect Dock, and Codex).
@@ -129,12 +138,13 @@ internal fun DrawScope.drawTowerMiniature25D(
     alpha: Float,
     drawTierPips: Boolean,
     pipUnit: Float,
-    sprites: ArenaSpriteBank? = null
+    sprites: ArenaSpriteBank? = null,
+    branch: com.example.game.model.TowerBranch = com.example.game.model.TowerBranch.A
 ) {
     val c = baseCenter
     val r = radius
     val tier = level.coerceIn(1, TowerType.MAX_LEVEL)
-    val accent = towerAccentColor(type)
+    val accent = if (tier >= TowerType.MAX_LEVEL) lv4BranchAuraColor(type, branch) else towerAccentColor(type)
     val faction = if (isPlayer) RoyalAzure else CrimsonBanner
     val factionGlow = if (isPlayer) RoyalAzureGlow else CrimsonGlow
     val ink = RenderTokens.InkOutline.copy(alpha = alpha)
@@ -150,9 +160,9 @@ internal fun DrawScope.drawTowerMiniature25D(
 
     // 2. Upgrade starburst aura & firing recoil aura
     if (upgradeFlash > 0.02f) {
-        val burstR = r * (1.35f + (1f - upgradeFlash) * 0.85f)
-        drawCircle(color = SovereignGoldBright.copy(alpha = upgradeFlash * 0.38f * alpha), radius = burstR, center = Offset(c.x, c.y - r * 0.45f))
-        drawCircle(color = Color.White.copy(alpha = upgradeFlash * 0.82f * alpha), radius = burstR * 0.90f, center = Offset(c.x, c.y - r * 0.45f), style = Stroke(width = 2.5f))
+        val burstR = r * (1.42f + (1f - upgradeFlash) * 0.95f)
+        drawCircle(color = accent.copy(alpha = upgradeFlash * 0.44f * alpha), radius = burstR, center = Offset(c.x, c.y - r * 0.45f))
+        drawCircle(color = Color.White.copy(alpha = upgradeFlash * 0.85f * alpha), radius = burstR * 0.90f, center = Offset(c.x, c.y - r * 0.45f), style = Stroke(width = 2.8f))
     }
     if (firePulse > 0.05f) {
         drawCircle(
@@ -162,17 +172,25 @@ internal fun DrawScope.drawTowerMiniature25D(
         )
     }
 
-    // 3. Lv.3+ prestige halo & Lv.4 gilded sunburst base plate
+    // 3. Dramatic Lv.4 Specialization Aura (branch-colored pulsing sovereign halo & runic rim)
     if (tier >= 4) {
+        val auraRx = r * (1.48f + 0.08f * pulsePhase)
+        val auraRy = r * (0.72f + 0.04f * pulsePhase)
         drawOval(
-            color = SovereignGoldBright.copy(alpha = (0.20f + 0.14f * pulsePhase) * alpha),
-            topLeft = Offset(c.x - r * 1.38f, c.y - r * 0.56f),
-            size = Size(r * 2.76f, r * 1.28f)
+            color = accent.copy(alpha = (0.24f + 0.14f * pulsePhase) * alpha),
+            topLeft = Offset(c.x - auraRx, c.y - auraRy + r * 0.08f),
+            size = Size(auraRx * 2f, auraRy * 2f)
+        )
+        drawOval(
+            color = accent.copy(alpha = (0.72f + 0.22f * pulsePhase) * alpha),
+            topLeft = Offset(c.x - r * 1.24f, c.y - r * 0.52f + r * 0.10f),
+            size = Size(r * 2.48f, r * 1.04f),
+            style = Stroke(width = (r * 0.08f).coerceIn(1.6f, 2.8f))
         )
     }
 
     // 4. Realistic 2.5D Sprite (when available) or procedural vector fallback
-    val sprite = sprites?.towerSprite(type, tier)
+    val sprite = sprites?.towerSprite(type, tier, branch)
     if (sprite != null) {
         if (!isPlayer) {
             // Subtle crimson base rim cue so Rival towers stay immediately readable on Rival board
@@ -183,20 +201,20 @@ internal fun DrawScope.drawTowerMiniature25D(
                 style = Stroke(width = (r * 0.09f).coerceIn(1.5f, 2.8f))
             )
         }
-        val recoilScale = 1f + firePulse * 0.055f + upgradeFlash * 0.07f
+        val recoilScale = 1f + firePulse * 0.06f + upgradeFlash * 0.08f
         val spriteHeight = r * when (tier) {
             1 -> 2.38f
             2 -> 2.58f
             3 -> 2.78f
-            else -> 2.98f
+            else -> 3.22f
         } * recoilScale
         val colorFilter = when {
             upgradeFlash > 0.20f -> androidx.compose.ui.graphics.ColorFilter.tint(
-                SovereignGoldBright.copy(alpha = (upgradeFlash * 0.35f).coerceAtMost(0.40f)),
+                accent.copy(alpha = (upgradeFlash * 0.38f).coerceAtMost(0.42f)),
                 androidx.compose.ui.graphics.BlendMode.SrcAtop
             )
             firePulse > 0.25f -> androidx.compose.ui.graphics.ColorFilter.tint(
-                accent.copy(alpha = (firePulse * 0.22f).coerceAtMost(0.24f)),
+                accent.copy(alpha = (firePulse * 0.24f).coerceAtMost(0.26f)),
                 androidx.compose.ui.graphics.BlendMode.SrcAtop
             )
             else -> null
@@ -205,10 +223,20 @@ internal fun DrawScope.drawTowerMiniature25D(
             image = sprite,
             footAnchor = Offset(c.x, c.y + r * 0.56f),
             targetHeight = spriteHeight,
-            maxWidth = r * 2.85f * recoilScale,
+            maxWidth = r * 3.05f * recoilScale,
             alpha = alpha,
             colorFilter = colorFilter
         )
+        // Subtle orbiting specialization motes on Lv.4 citadels
+        if (tier >= 4 && alpha > 0.85f) {
+            for (m in 0 until 2) {
+                val a = orbitRad + m * PI.toFloat()
+                val mx = c.x + cos(a) * r * 1.05f
+                val my = c.y - r * 1.15f + sin(a) * r * 0.34f
+                drawCircle(color = accent.copy(alpha = 0.55f), radius = (r * 0.14f).coerceIn(2.2f, 4.5f), center = Offset(mx, my))
+                drawCircle(color = Color.White.copy(alpha = 0.90f), radius = (r * 0.07f).coerceIn(1.1f, 2.3f), center = Offset(mx, my))
+            }
+        }
     } else {
         // Stepped 2.5D Stone/Timber Plinth Foundation
         drawTowerPlinth25D(c, r, tier, isPlayer, faction, ink, outlineW, alpha)
@@ -223,7 +251,7 @@ internal fun DrawScope.drawTowerMiniature25D(
         }
     }
 
-    // 6. Golden tier stars/pips along bottom rim (1..4) + Lv.4 apex crown diamond
+    // 6. Golden tier stars/pips along bottom rim (1..4) — Lv.4 uses branch accent crown pip
     if (drawTierPips) {
         val pipR = (pipUnit * 0.0115f).coerceIn(2.2f, 5.0f)
         val spacing = pipR * 2.6f
@@ -233,7 +261,7 @@ internal fun DrawScope.drawTowerMiniature25D(
             val pc = Offset(startX + i * spacing, pipY)
             drawCircle(color = Color(0xFF12101A).copy(alpha = alpha), radius = pipR * 1.42f, center = pc)
             drawCircle(
-                color = if (tier >= TowerType.MAX_LEVEL) Color(0xFFFEF08A).copy(alpha = alpha) else SovereignGoldBright.copy(alpha = alpha),
+                color = if (tier >= TowerType.MAX_LEVEL) accent.copy(alpha = alpha) else SovereignGoldBright.copy(alpha = alpha),
                 radius = pipR,
                 center = pc
             )

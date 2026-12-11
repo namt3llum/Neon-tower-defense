@@ -205,13 +205,15 @@ data class TowerEntity(
     val slotIndex: Int,
     val type: TowerType,
     val level: Int = 1,
+    val branch: TowerBranch = TowerBranch.A,
     val targetingMode: TargetingMode = TargetingMode.FIRST,
     val cooldownRemaining: Float = 0f,
     val aimAngleRadians: Float = 0f,
     val firePulse: Float = 0f,
     val upgradeFlash: Float = 0f,
     val totalKills: Int = 0,
-    val totalDamageDealt: Float = 0f
+    val totalDamageDealt: Float = 0f,
+    val pulseCounter: Int = 0
 )
 
 data class TroopEntity(
@@ -228,7 +230,14 @@ data class TroopEntity(
     val burnDps: Float = 0f,
     val burnTimer: Float = 0f,
     val burnSourceSlot: Int = -1,
+    val burnExplodesOnDeath: Boolean = false,
     val armorShred: Float = 0f,
+    val poisonDps: Float = 0f,
+    val poisonTimer: Float = 0f,
+    val poisonSourceSlot: Int = -1,
+    val stunTimer: Float = 0f,
+    val brittleMultiplier: Float = 1f,
+    val brittleTimer: Float = 0f,
     val isBoss: Boolean = false,
     val healCooldown: Float = 0f
 ) {
@@ -236,6 +245,9 @@ data class TroopEntity(
     fun position(map: BattleMap): Vec2 = ArenaMapLayout.samplePosition(progress, map)
     val isSlowed: Boolean get() = slowTimer > 0f && slowFactor < 0.99f
     val isBurning: Boolean get() = burnTimer > 0f && burnDps > 0f
+    val isPoisoned: Boolean get() = poisonTimer > 0f && poisonDps > 0f
+    val isStunned: Boolean get() = stunTimer > 0f
+    val isBrittle: Boolean get() = brittleTimer > 0f && brittleMultiplier > 1.01f
     val effectiveArmor: Float get() = (type.armor - if (isBurning) armorShred else 0f).coerceAtLeast(0f)
     val killBounty: Int get() = if (isBoss) type.killBounty * 2 else type.killBounty
     val castleDamage: Int get() = if (isBoss) type.castleDamage + 1 else type.castleDamage
@@ -254,6 +266,7 @@ data class ProjectileEntity(
     val sourceTowerType: TowerType,
     val sourceSlotIndex: Int,
     val towerLevel: Int = 1,
+    val towerBranch: TowerBranch = TowerBranch.A,
     val from: Vec2,
     val current: Vec2,
     val targetTroopId: Long,
@@ -267,15 +280,27 @@ data class ProjectileEntity(
     val armorPiercing: Boolean,
     val burnDps: Float = 0f,
     val burnDuration: Float = 0f,
-    val armorShred: Float = 0f
+    val armorShred: Float = 0f,
+    val burnExplodesOnDeath: Boolean = false,
+    val poisonDps: Float = 0f,
+    val poisonDuration: Float = 0f,
+    val stunDuration: Float = 0f,
+    val armorBonusMultiplier: Float = 1f,
+    val maxHpBonusFraction: Float = 0f,
+    val clusterBomblets: Int = 0
 )
 
 enum class EffectKind {
     ARROW_HIT,
+    POISON_SPLASH,
     ARCANE_CHAIN,
+    VOID_BEAM,
     FROST_NOVA,
     BOMBARD_BLAST,
+    SEISMIC_SLAM,
     PYRE_FLARE,
+    INFERNO_DEATH_BURST,
+    SOLAR_BEAM,
     HEAL_PULSE,
     OVERCHARGE_PULSE,
     WAR_CRY_BURST,

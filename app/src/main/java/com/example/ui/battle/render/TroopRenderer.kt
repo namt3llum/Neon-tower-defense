@@ -55,14 +55,15 @@ internal fun DrawScope.drawTroop25D(
 
     val dir = ArenaMapLayout.sampleDirection(troop.progress, map)
     val facingRight = dir.x >= -0.08f
+    val hasWalkCycle = (sprites?.walkFrameCount(troop.type, troop.isNeutralWave) ?: 0) >= 3
     val hopAmp = when (troop.type) {
-        TroopType.SIEGE_RAM -> 0.002f
-        TroopType.IRON_BEHEMOTH -> 0.004f
-        TroopType.RUNE_GOLEM -> 0.006f
-        TroopType.WOLF_RIDER -> 0.011f
-        else -> 0.009f
+        TroopType.SIEGE_RAM -> 0.001f
+        TroopType.IRON_BEHEMOTH -> if (hasWalkCycle) 0.002f else 0.004f
+        TroopType.RUNE_GOLEM -> if (hasWalkCycle) 0.0025f else 0.006f
+        TroopType.WOLF_RIDER -> if (hasWalkCycle) 0.0045f else 0.011f
+        else -> if (hasWalkCycle) 0.0032f else 0.009f
     }
-    val hopY = -abs(sin(troop.walkPhase)) * unit * hopAmp
+    val hopY = if (troop.isStunned) 0f else -abs(sin(troop.walkPhase)) * unit * hopAmp
     val bodyAnchor = Offset(base.x, base.y + hopY)
 
     val teamColor = if (isOnPlayerBoard) CrimsonBanner else RoyalAzure
@@ -81,13 +82,12 @@ internal fun DrawScope.drawTroop25D(
         topLeft = Offset(base.x - shadowW * 0.5f, base.y + r * 0.14f),
         size = Size(shadowW, shadowH)
     )
-    // Subtle animated dust puff trailing behind feet
-    val dustAlpha = (0.28f * (1f - abs(sin(troop.walkPhase)))).coerceIn(0f, 0.28f)
+    val dustAlpha = if (troop.isStunned) 0f else (0.24f * (1f - abs(sin(troop.walkPhase)))).coerceIn(0f, 0.24f)
     if (dustAlpha > 0.05f) {
         val dustX = base.x + (if (facingRight) -r * 0.85f else r * 0.85f)
         drawCircle(
             color = Color(0xFFD6C7A9).copy(alpha = dustAlpha),
-            radius = r * 0.26f,
+            radius = r * 0.24f,
             center = Offset(dustX, base.y + r * 0.34f)
         )
     }
@@ -138,7 +138,7 @@ internal fun DrawScope.drawTroop25D(
         }
     }
 
-    // 3. Upright 2.5D Expressive Miniature Character Model (shared 1:1 with TroopVisualPreview)
+    // 3. Upright 2.5D Animated Character Model (shared 1:1 with TroopVisualPreview)
     drawTroopModel25D(
         footCenter = Offset(bodyAnchor.x, bodyAnchor.y + r * 0.35f),
         radius = r,
@@ -150,7 +150,8 @@ internal fun DrawScope.drawTroop25D(
         isNeutralWave = troop.isNeutralWave,
         isSlowed = troop.isSlowed,
         hitFlash = troop.hitFlashTimer,
-        sprites = sprites
+        sprites = sprites,
+        isPoisoned = troop.isPoisoned
     )
 
     // 4a. Burning flames when ignited by Pyre Spire
@@ -174,14 +175,28 @@ internal fun DrawScope.drawTroop25D(
         }
     }
 
-    // 4b. Chilled frost ring & crystal shards
-    if (troop.isSlowed) {
+    // 4b. Venomwood poison bubbles when poisoned
+    if (troop.isPoisoned) {
+        val spinRad = spinPhase * (PI * 2.0).toFloat()
+        for (k in 0 until 3) {
+            val rise = ((spinPhase + k * 0.33f) % 1f)
+            val px = bodyAnchor.x + cos(spinRad + k * 2.1f) * r * 0.58f
+            val py = bodyAnchor.y + r * 0.10f - rise * r * 1.15f
+            val pAlpha = sin(rise * PI.toFloat()).coerceIn(0f, 1f) * 0.90f
+            drawCircle(Color(0xFF22C55E).copy(alpha = pAlpha), radius = (r * 0.17f).coerceAtLeast(2.2f), center = Offset(px, py))
+            drawCircle(Color(0xFFBBF7D0).copy(alpha = pAlpha), radius = (r * 0.08f).coerceAtLeast(1.1f), center = Offset(px - 1f, py - 1f))
+        }
+    }
+
+    // 4c. Chilled frost ring & crystal shards (+ Brittle Rime vulnerability ring)
+    if (troop.isSlowed || troop.isBrittle) {
         val frostR = r * 1.32f
+        val ringCol = if (troop.isBrittle) Color(0xFF38BDF8) else Color(0xFFBAE6FD)
         drawOval(
-            color = Color(0xFFBAE6FD).copy(alpha = 0.85f),
+            color = ringCol.copy(alpha = 0.88f),
             topLeft = Offset(base.x - frostR, ringY - frostR * 0.48f),
             size = Size(frostR * 2f, frostR * 0.96f),
-            style = Stroke(width = 2.0f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f)))
+            style = Stroke(width = if (troop.isBrittle) 2.6f else 2.0f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f)))
         )
         val spinRad = spinPhase * (PI * 2.0).toFloat()
         val shardSize = (r * 0.24f).coerceAtLeast(2.4f)
@@ -191,6 +206,19 @@ internal fun DrawScope.drawTroop25D(
             val sy = bodyAnchor.y - r * 0.25f + sin(a) * frostR * 0.35f
             drawRegularPolygon(Offset(sx, sy), shardSize, 4, 0f, Color(0xFFE0F2FE))
             drawRegularPolygon(Offset(sx, sy), shardSize, 4, 0f, FrostCyan, strokeWidth = 1.2f)
+        }
+    }
+
+    // 4d. Stunned spinning stars overhead (Deep Freeze / Seismic Slam)
+    if (troop.isStunned) {
+        val spinRad = spinPhase * (PI * 4.0).toFloat()
+        val starY = bodyAnchor.y - r * 1.18f
+        for (k in 0 until 3) {
+            val a = spinRad + k * (2.0 * PI / 3.0).toFloat()
+            val sx = bodyAnchor.x + cos(a) * r * 0.62f
+            val sy = starY + sin(a) * r * 0.22f
+            drawCircle(SovereignGoldBright, radius = (r * 0.16f).coerceAtLeast(2.2f), center = Offset(sx, sy))
+            drawCircle(Color.White, radius = (r * 0.08f).coerceAtLeast(1.0f), center = Offset(sx, sy))
         }
     }
 
@@ -242,6 +270,7 @@ internal fun DrawScope.drawTroop25D(
         val tl = Offset(bodyAnchor.x - barW * 0.5f, barY)
         drawRoundRect(Color(0xDD0B0F1A), tl, Size(barW, barH), CornerRadius(3f, 3f))
         val hpColor = when {
+            troop.isPoisoned -> Color(0xFF22C55E)
             hpFrac > 0.55f -> EmeraldEco
             hpFrac > 0.28f -> SovereignGold
             else -> CrimsonBanner
@@ -279,7 +308,8 @@ internal fun DrawScope.drawTroopModel25D(
     isNeutralWave: Boolean,
     isSlowed: Boolean,
     hitFlash: Float,
-    sprites: ArenaSpriteBank? = null
+    sprites: ArenaSpriteBank? = null,
+    isPoisoned: Boolean = false
 ) {
     val r = radius
     val flash = hitFlash > 0.25f
@@ -287,14 +317,15 @@ internal fun DrawScope.drawTroopModel25D(
     val ink = RenderTokens.InkOutline
     val outlineW = (r * 0.13f).coerceIn(1.3f, 2.8f)
     val stride = sin(walkPhase)
+    val hasWalkCycle = (sprites?.walkFrameCount(type, isNeutralWave) ?: 0) >= 3
     val tiltDeg = when (type) {
         TroopType.SIEGE_RAM -> 0f
-        TroopType.IRON_BEHEMOTH -> stride * 2.5f
-        TroopType.RUNE_GOLEM -> stride * 3.5f
-        else -> stride * 5.5f
+        TroopType.IRON_BEHEMOTH -> stride * if (hasWalkCycle) 1.0f else 2.5f
+        TroopType.RUNE_GOLEM -> stride * if (hasWalkCycle) 1.2f else 3.5f
+        else -> stride * if (hasWalkCycle) 1.6f else 5.5f
     }
 
-    val sprite = sprites?.troopSprite(type, isNeutralWave)
+    val sprite = sprites?.troopWalkSprite(type, isNeutralWave, walkPhase)
     if (sprite != null) {
         val targetHeight = r * when (type) {
             TroopType.GOBLIN_RAIDER -> 2.30f
@@ -308,6 +339,10 @@ internal fun DrawScope.drawTroopModel25D(
         val colorFilter = when {
             flash -> androidx.compose.ui.graphics.ColorFilter.tint(
                 Color.White.copy(alpha = 0.58f),
+                androidx.compose.ui.graphics.BlendMode.SrcAtop
+            )
+            isPoisoned -> androidx.compose.ui.graphics.ColorFilter.tint(
+                Color(0xFF22C55E).copy(alpha = 0.34f),
                 androidx.compose.ui.graphics.BlendMode.SrcAtop
             )
             isSlowed -> androidx.compose.ui.graphics.ColorFilter.tint(
@@ -326,7 +361,7 @@ internal fun DrawScope.drawTroopModel25D(
             targetHeight = targetHeight,
             maxWidth = targetHeight * 1.40f,
             flipHorizontal = !facingRight,
-            tiltDegrees = tiltDeg * 0.72f,
+            tiltDegrees = tiltDeg,
             colorFilter = colorFilter
         )
         return

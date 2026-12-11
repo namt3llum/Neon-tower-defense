@@ -14,6 +14,7 @@ import com.example.game.model.PendingSpawn
 import com.example.game.model.ProjectileEntity
 import com.example.game.model.Side
 import com.example.game.model.TargetingMode
+import com.example.game.model.TowerBranch
 import com.example.game.model.TowerEntity
 import com.example.game.model.TowerType
 import com.example.game.model.TroopEntity
@@ -104,14 +105,16 @@ class MatchSimulation {
                     val upgradeCost = existing.type.upgradeCostFrom(existing.level) ?: return@updateKingdom kingdom
                     if (kingdom.gold < upgradeCost) return@updateKingdom kingdom
                     val nextLevel = existing.level + 1
-                    val tier = existing.type.tierSpec(nextLevel)
+                    val chosenBranch = if (nextLevel >= TowerType.MAX_LEVEL) command.branch else existing.branch
+                    val tier = existing.type.tierSpec(nextLevel, chosenBranch)
                     val plotPos = mapPlots[command.slotIndex]
                     val upgraded = existing.copy(
                         level = nextLevel,
+                        branch = chosenBranch,
                         upgradeFlash = 1f
                     )
                     val upgradeLabel = if (nextLevel >= TowerType.MAX_LEVEL) {
-                        "MAX • ${tier.tierTitle}"
+                        "★ ${tier.tierTitle}"
                     } else {
                         "Lv.$nextLevel ${tier.tierTitle}"
                     }
@@ -122,9 +125,9 @@ class MatchSimulation {
                             id = allocId(),
                             kind = EffectKind.TOWER_UPGRADE,
                             position = plotPos,
-                            radius = 0.08f + nextLevel * 0.015f,
+                            radius = 0.085f + nextLevel * 0.018f,
                             label = upgradeLabel,
-                            duration = 0.95f
+                            duration = if (nextLevel >= TowerType.MAX_LEVEL) 1.25f else 0.95f
                         )
                     )
                 }
@@ -582,8 +585,13 @@ class MatchSimulation {
         for (troop in kingdom.troops) {
             val nextSlowTimer = (troop.slowTimer - dt).coerceAtLeast(0f)
             val effectiveSlow = if (nextSlowTimer > 0f) troop.slowFactor else 1f
+            val nextStunTimer = (troop.stunTimer - dt).coerceAtLeast(0f)
+            val isStunnedNow = troop.stunTimer > 0f
+            val nextBrittleTimer = (troop.brittleTimer - dt).coerceAtLeast(0f)
+            val nextBrittleMult = if (nextBrittleTimer > 0f) troop.brittleMultiplier else 1f
             val haste = if (!troop.isNeutralWave) summonHasteMultiplier else 1f
-            val nextProgress = troop.progress + (troop.type.speed * mapSpeedScale * effectiveSlow * haste * dt)
+            val moveScale = if (isStunnedNow) 0f else effectiveSlow * haste
+            val nextProgress = troop.progress + (troop.type.speed * mapSpeedScale * moveScale * dt)
             val nextHitFlash = (troop.hitFlashTimer - dt * 4f).coerceAtLeast(0f)
 
             if (nextProgress >= 1f) {
@@ -606,8 +614,11 @@ class MatchSimulation {
                         progress = nextProgress,
                         slowTimer = nextSlowTimer,
                         slowFactor = effectiveSlow,
+                        stunTimer = nextStunTimer,
+                        brittleTimer = nextBrittleTimer,
+                        brittleMultiplier = nextBrittleMult,
                         hitFlashTimer = nextHitFlash,
-                        walkPhase = troop.walkPhase + dt * (8f * effectiveSlow * haste)
+                        walkPhase = troop.walkPhase + dt * (8f * moveScale)
                     )
                 )
             }
@@ -619,6 +630,7 @@ class MatchSimulation {
         val deadTroopIds = mutableSetOf<Long>()
         val towerKillsGained = mutableMapOf<Int, Int>()
         val towerDamageGained = mutableMapOf<Int, Float>()
+        val pendingInfernoExplosions = mutableListOf<Pair<Vec2, Int>>()
 
         fun handleTroopDeath(t: TroopEntity, killerSlotIndex: Int) {
             deadTroopIds.add(t.id)
@@ -630,6 +642,9 @@ class MatchSimulation {
             totalTroopsKilled += 1
             if (killerSlotIndex >= 0) {
                 towerKillsGained[killerSlotIndex] = (towerKillsGained[killerSlotIndex] ?: 0) + 1
+            }
+            if (t.isBurning && t.burnExplodesOnDeath) {
+                pendingInfernoExplosions.add(deathPos to t.burnSourceSlot)
             }
             effects.add(
                 VisualEffect(
@@ -651,13 +666,13 @@ class MatchSimulation {
             )
         }
 
-        // 1.5 Tick Pyre burn DoT (armor-piercing fire damage) on burning troops
+        // 1.5 Tick Pyre burn DoT & Venomwood poison DoT (both armor-ignoring)
         for (troopId in troopMap.keys.toList()) {
             val t = troopMap[troopId] ?: continue
             if (troopId in deadTroopIds || !t.isBurning) continue
 
             val burnDt = min(dt, t.burnTimer)
-            val burnDamage = t.burnDps * burnDt
+            val burnDamage = t.burnDps * burnDt * t.brittleMultiplier
             val actualBurnDamage = burnDamage.coerceAtMost(t.hp).coerceAtLeast(0f)
             if (t.burnSourceSlot >= 0 && actualBurnDamage > 0f) {
                 towerDamageGained[t.burnSourceSlot] =
@@ -675,6 +690,7 @@ class MatchSimulation {
                         burnDps = 0f,
                         burnTimer = 0f,
                         burnSourceSlot = -1,
+                        burnExplodesOnDeath = false,
                         armorShred = 0f
                     )
                 } else {
@@ -686,10 +702,35 @@ class MatchSimulation {
             }
         }
 
+        for (troopId in troopMap.keys.toList()) {
+            val t = troopMap[troopId] ?: continue
+            if (troopId in deadTroopIds || !t.isPoisoned) continue
+
+            val poisonDt = min(dt, t.poisonTimer)
+            val poisonDamage = t.poisonDps * poisonDt * t.brittleMultiplier
+            val actualPoisonDamage = poisonDamage.coerceAtMost(t.hp).coerceAtLeast(0f)
+            if (t.poisonSourceSlot >= 0 && actualPoisonDamage > 0f) {
+                towerDamageGained[t.poisonSourceSlot] =
+                    (towerDamageGained[t.poisonSourceSlot] ?: 0f) + actualPoisonDamage
+            }
+
+            val nextHp = t.hp - poisonDamage
+            if (nextHp <= 0f) {
+                handleTroopDeath(t, t.poisonSourceSlot)
+            } else {
+                val nextPoisonTimer = (t.poisonTimer - dt).coerceAtLeast(0f)
+                troopMap[troopId] = if (nextPoisonTimer <= 0f) {
+                    t.copy(hp = nextHp, poisonDps = 0f, poisonTimer = 0f, poisonSourceSlot = -1)
+                } else {
+                    t.copy(hp = nextHp, poisonTimer = nextPoisonTimer)
+                }
+            }
+        }
+
         // 1.75 Tick Battle Cleric healing aura pulses to mend nearby damaged allies
         for (healerId in troopMap.keys.toList()) {
             val healer = troopMap[healerId] ?: continue
-            if (healerId in deadTroopIds || !healer.type.isHealer) continue
+            if (healerId in deadTroopIds || !healer.type.isHealer || healer.isStunned) continue
 
             val nextHealCd = (healer.healCooldown - dt).coerceAtLeast(0f)
             if (nextHealCd <= 0f) {
@@ -740,7 +781,15 @@ class MatchSimulation {
             slowDuration: Float = 0f,
             burnDps: Float = 0f,
             burnDuration: Float = 0f,
-            armorShred: Float = 0f
+            armorShred: Float = 0f,
+            burnExplodesOnDeath: Boolean = false,
+            poisonDps: Float = 0f,
+            poisonDuration: Float = 0f,
+            stunDuration: Float = 0f,
+            brittleMultiplier: Float = 1f,
+            brittleDuration: Float = 0f,
+            armorBonusMultiplier: Float = 1f,
+            maxHpBonusFraction: Float = 0f
         ) {
             val t = troopMap[troopId] ?: return
             if (troopId in deadTroopIds) return
@@ -750,7 +799,13 @@ class MatchSimulation {
             } else {
                 1f
             }
-            val boostedDamage = rawDamage * chillMultiplier
+            val antiArmorMult = if (t.type.armor >= 4f && armorBonusMultiplier > 1f) armorBonusMultiplier else 1f
+            val executeBonus = if (maxHpBonusFraction > 0f && (t.isBoss || t.type.armor >= 6f || t.maxHp >= 300f)) {
+                (t.maxHp * maxHpBonusFraction).coerceAtMost(160f)
+            } else {
+                0f
+            }
+            val boostedDamage = (rawDamage * chillMultiplier * antiArmorMult + executeBonus) * t.brittleMultiplier
             val effectiveDamage = if (armorPiercing) {
                 boostedDamage
             } else {
@@ -781,7 +836,6 @@ class MatchSimulation {
                         abs(slowFactor - t.slowFactor) <= 0.001f -> {
                             appliedSlowTimer = max(t.slowTimer, slowDuration)
                         }
-                        // Weaker slow must not extend a stronger slow's remaining duration
                     }
                 }
 
@@ -789,6 +843,7 @@ class MatchSimulation {
                 var appliedBurnTimer = t.burnTimer
                 var appliedArmorShred = t.armorShred
                 var appliedBurnSourceSlot = t.burnSourceSlot
+                var appliedBurnExplodes = t.burnExplodesOnDeath || burnExplodesOnDeath
                 if (burnDuration > 0f && burnDps > 0f) {
                     when {
                         t.burnTimer <= 0f || t.burnDps <= 0f -> {
@@ -808,8 +863,34 @@ class MatchSimulation {
                             appliedArmorShred = max(t.armorShred, armorShred)
                             appliedBurnSourceSlot = sourceSlotIndex
                         }
-                        // Weaker burn must not downgrade stronger burn DPS, armor shred, or remaining timer
                     }
+                }
+
+                var appliedPoisonDps = t.poisonDps
+                var appliedPoisonTimer = t.poisonTimer
+                var appliedPoisonSource = t.poisonSourceSlot
+                if (poisonDuration > 0f && poisonDps > 0f) {
+                    appliedPoisonDps = max(t.poisonDps, poisonDps)
+                    appliedPoisonTimer = max(t.poisonTimer, poisonDuration)
+                    appliedPoisonSource = sourceSlotIndex
+                }
+
+                val appliedStunTimer = if (stunDuration > 0f) {
+                    val resist = if (t.isBoss) 0.55f else 1f
+                    max(t.stunTimer, stunDuration * resist)
+                } else {
+                    t.stunTimer
+                }
+
+                val appliedBrittleMult = if (brittleDuration > 0f && brittleMultiplier > 1f) {
+                    max(t.brittleMultiplier, brittleMultiplier)
+                } else {
+                    t.brittleMultiplier
+                }
+                val appliedBrittleTimer = if (brittleDuration > 0f && brittleMultiplier > 1f) {
+                    max(t.brittleTimer, brittleDuration)
+                } else {
+                    t.brittleTimer
                 }
 
                 troopMap[troopId] = t.copy(
@@ -820,9 +901,48 @@ class MatchSimulation {
                     burnDps = appliedBurnDps,
                     burnTimer = appliedBurnTimer,
                     burnSourceSlot = appliedBurnSourceSlot,
-                    armorShred = appliedArmorShred
+                    burnExplodesOnDeath = appliedBurnExplodes,
+                    armorShred = appliedArmorShred,
+                    poisonDps = appliedPoisonDps,
+                    poisonTimer = appliedPoisonTimer,
+                    poisonSourceSlot = appliedPoisonSource,
+                    stunTimer = appliedStunTimer,
+                    brittleMultiplier = appliedBrittleMult,
+                    brittleTimer = appliedBrittleTimer
                 )
             }
+        }
+
+        fun drainInfernoExplosions() {
+            var guard = 0
+            while (pendingInfernoExplosions.isNotEmpty() && guard < 12) {
+                guard++
+                val (blastPos, sourceSlot) = pendingInfernoExplosions.removeAt(0)
+                val blastRadius = 0.115f
+                effects.add(
+                    VisualEffect(
+                        id = allocId(),
+                        kind = EffectKind.INFERNO_DEATH_BURST,
+                        position = blastPos,
+                        radius = blastRadius,
+                        duration = 0.44f
+                    )
+                )
+                val nearby = troopMap.values.filter {
+                    it.id !in deadTroopIds && it.progress >= 0f && it.position(map).distanceTo(blastPos) <= blastRadius
+                }
+                for (victim in nearby) {
+                    applyDamageToTroop(
+                        troopId = victim.id,
+                        rawDamage = 48f,
+                        armorPiercing = true,
+                        sourceTowerType = TowerType.PYRE,
+                        sourceSlotIndex = sourceSlot,
+                        sourceTowerLevel = TowerType.MAX_LEVEL
+                    )
+                }
+            }
+            pendingInfernoExplosions.clear()
         }
 
         // 2. Advance projectiles & resolve impacts
@@ -847,18 +967,59 @@ class MatchSimulation {
                                 armorPiercing = proj.armorPiercing,
                                 sourceTowerType = proj.sourceTowerType,
                                 sourceSlotIndex = proj.sourceSlotIndex,
-                                sourceTowerLevel = proj.towerLevel
+                                sourceTowerLevel = proj.towerLevel,
+                                stunDuration = proj.stunDuration,
+                                armorBonusMultiplier = proj.armorBonusMultiplier
                             )
                         }
                         effects.add(
                             VisualEffect(
                                 id = allocId(),
-                                kind = EffectKind.BOMBARD_BLAST,
+                                kind = if (proj.stunDuration > 0f) EffectKind.SEISMIC_SLAM else EffectKind.BOMBARD_BLAST,
                                 position = targetPos,
                                 radius = proj.splashRadius,
-                                duration = if (proj.towerLevel >= 4) 0.46f else 0.38f
+                                duration = if (proj.towerLevel >= 4) 0.48f else 0.38f
                             )
                         )
+                        // Dragonfire Citadel Lv.4A scatters 3 secondary cluster bomblets around impact
+                        if (proj.clusterBomblets > 0) {
+                            val offsets = listOf(
+                                Vec2(0.055f, -0.025f),
+                                Vec2(-0.050f, 0.030f),
+                                Vec2(0.010f, 0.055f)
+                            )
+                            val miniRadius = proj.splashRadius * 0.58f
+                            val miniDamage = proj.damage * 0.42f
+                            for (i in 0 until min(proj.clusterBomblets, offsets.size)) {
+                                val off = offsets[i]
+                                val subPos = Vec2(
+                                    (targetPos.x + off.x).coerceIn(0.03f, 0.97f),
+                                    (targetPos.y + off.y).coerceIn(0.03f, 0.97f)
+                                )
+                                val subTargets = troopMap.values.filter {
+                                    it.id !in deadTroopIds && it.progress >= 0f && it.position(map).distanceTo(subPos) <= miniRadius
+                                }
+                                for (st in subTargets) {
+                                    applyDamageToTroop(
+                                        troopId = st.id,
+                                        rawDamage = miniDamage,
+                                        armorPiercing = false,
+                                        sourceTowerType = TowerType.BOMBARD,
+                                        sourceSlotIndex = proj.sourceSlotIndex,
+                                        sourceTowerLevel = proj.towerLevel
+                                    )
+                                }
+                                effects.add(
+                                    VisualEffect(
+                                        id = allocId(),
+                                        kind = EffectKind.BOMBARD_BLAST,
+                                        position = subPos,
+                                        radius = miniRadius,
+                                        duration = 0.34f
+                                    )
+                                )
+                            }
+                        }
                     }
 
                     TowerType.PYRE -> {
@@ -875,7 +1036,20 @@ class MatchSimulation {
                                 sourceTowerLevel = proj.towerLevel,
                                 burnDps = proj.burnDps,
                                 burnDuration = proj.burnDuration,
-                                armorShred = proj.armorShred
+                                armorShred = proj.armorShred,
+                                burnExplodesOnDeath = proj.burnExplodesOnDeath
+                            )
+                        }
+                        if (proj.towerLevel >= TowerType.MAX_LEVEL && proj.towerBranch == TowerBranch.B) {
+                            effects.add(
+                                VisualEffect(
+                                    id = allocId(),
+                                    kind = EffectKind.SOLAR_BEAM,
+                                    position = proj.from,
+                                    secondaryPosition = targetPos,
+                                    radius = proj.splashRadius,
+                                    duration = 0.36f
+                                )
                             )
                         }
                         effects.add(
@@ -897,26 +1071,41 @@ class MatchSimulation {
                                 armorPiercing = true,
                                 sourceTowerType = proj.sourceTowerType,
                                 sourceSlotIndex = proj.sourceSlotIndex,
-                                sourceTowerLevel = proj.towerLevel
+                                sourceTowerLevel = proj.towerLevel,
+                                maxHpBonusFraction = proj.maxHpBonusFraction
                             )
-                            effects.add(
-                                VisualEffect(
-                                    id = allocId(),
-                                    kind = EffectKind.ARROW_HIT,
-                                    position = targetPos,
-                                    radius = 0.030f + proj.towerLevel * 0.004f,
-                                    duration = 0.22f
+                            if (proj.towerLevel >= TowerType.MAX_LEVEL && proj.towerBranch == TowerBranch.B) {
+                                effects.add(
+                                    VisualEffect(
+                                        id = allocId(),
+                                        kind = EffectKind.VOID_BEAM,
+                                        position = proj.from,
+                                        secondaryPosition = targetPos,
+                                        radius = 0.055f,
+                                        duration = 0.34f
+                                    )
                                 )
-                            )
+                            } else {
+                                effects.add(
+                                    VisualEffect(
+                                        id = allocId(),
+                                        kind = EffectKind.ARROW_HIT,
+                                        position = targetPos,
+                                        radius = 0.030f + proj.towerLevel * 0.004f,
+                                        duration = 0.22f
+                                    )
+                                )
+                            }
                             // Chain lightning bounces only when primary target was alive on impact
                             var lastPos = targetPos
                             val hitIds = mutableSetOf(proj.targetTroopId)
+                            val chainReach = if (proj.towerLevel >= TowerType.MAX_LEVEL && proj.towerBranch == TowerBranch.A) 0.22f else 0.17f
                             repeat(proj.chainCount) {
                                 val nextBounce = troopMap.values
                                     .filter {
                                         it.id !in hitIds &&
                                             it.progress >= 0f &&
-                                            it.position(map).distanceTo(lastPos) <= 0.17f
+                                            it.position(map).distanceTo(lastPos) <= chainReach
                                     }
                                     .minByOrNull { it.position(map).distanceTo(lastPos) }
                                 if (nextBounce != null) {
@@ -924,7 +1113,7 @@ class MatchSimulation {
                                     val bouncePos = nextBounce.position(map)
                                     applyDamageToTroop(
                                         troopId = nextBounce.id,
-                                        rawDamage = proj.damage * 0.65f,
+                                        rawDamage = proj.damage * 0.68f,
                                         armorPiercing = true,
                                         sourceTowerType = proj.sourceTowerType,
                                         sourceSlotIndex = proj.sourceSlotIndex,
@@ -936,7 +1125,7 @@ class MatchSimulation {
                                             kind = EffectKind.ARCANE_CHAIN,
                                             position = lastPos,
                                             secondaryPosition = bouncePos,
-                                            duration = 0.24f
+                                            duration = 0.26f
                                         )
                                     )
                                     lastPos = bouncePos
@@ -955,15 +1144,17 @@ class MatchSimulation {
                                 sourceSlotIndex = proj.sourceSlotIndex,
                                 sourceTowerLevel = proj.towerLevel,
                                 slowFactor = proj.slowFactor,
-                                slowDuration = proj.slowDuration
+                                slowDuration = proj.slowDuration,
+                                poisonDps = proj.poisonDps,
+                                poisonDuration = proj.poisonDuration
                             )
                             effects.add(
                                 VisualEffect(
                                     id = allocId(),
-                                    kind = EffectKind.ARROW_HIT,
+                                    kind = if (proj.poisonDps > 0f) EffectKind.POISON_SPLASH else EffectKind.ARROW_HIT,
                                     position = targetPos,
-                                    radius = 0.022f + proj.towerLevel * 0.004f,
-                                    duration = 0.18f
+                                    radius = if (proj.poisonDps > 0f) 0.044f else 0.022f + proj.towerLevel * 0.004f,
+                                    duration = if (proj.poisonDps > 0f) 0.30f else 0.18f
                                 )
                             )
                         }
@@ -984,6 +1175,8 @@ class MatchSimulation {
             }
         }
 
+        drainInfernoExplosions()
+
         // 3. Towers acquire targets and fire
         val updatedTowers = mutableMapOf<Int, TowerEntity>()
         for ((slotIdx, tower) in kingdom.towers) {
@@ -994,14 +1187,14 @@ class MatchSimulation {
             val clampedNextCd = rawNextCd.coerceAtLeast(0f)
             val nextPulse = (tower.firePulse - dt * 4.5f).coerceAtLeast(0f)
             val nextUpgradeFlash = (tower.upgradeFlash - dt * 1.6f).coerceAtLeast(0f)
-            val range = tower.type.rangeAt(tower.level)
+            val range = tower.type.rangeAt(tower.level, tower.branch)
 
             val inRange = troopMap.values.filter {
                 it.progress >= 0f && it.position(map).distanceTo(plotPos) <= range
             }
 
             if (rawNextCd <= 0f && inRange.isNotEmpty()) {
-                val fireInterval = tower.type.fireIntervalAt(tower.level)
+                val fireInterval = tower.type.fireIntervalAt(tower.level, tower.branch)
                 val nextCooldownAfterShot = if (wasCoolingDown) {
                     (fireInterval + rawNextCd).coerceAtLeast(0f)
                 } else {
@@ -1009,9 +1202,15 @@ class MatchSimulation {
                 }
 
                 if (tower.type == TowerType.FROST) {
-                    val dmg = tower.type.damageAt(tower.level)
-                    val slow = tower.type.slowFactorAt(tower.level)
-                    val dur = tower.type.slowDurationAt(tower.level)
+                    val dmg = tower.type.damageAt(tower.level, tower.branch)
+                    val slow = tower.type.slowFactorAt(tower.level, tower.branch)
+                    val dur = tower.type.slowDurationAt(tower.level, tower.branch)
+                    val nextPulseCount = tower.pulseCounter + 1
+                    val triggersDeepFreeze = tower.level >= TowerType.MAX_LEVEL &&
+                        tower.branch == TowerBranch.A &&
+                        nextPulseCount % 3 == 0
+                    val appliesBrittle = tower.level >= TowerType.MAX_LEVEL &&
+                        tower.branch == TowerBranch.B
                     for (t in inRange) {
                         applyDamageToTroop(
                             troopId = t.id,
@@ -1021,7 +1220,10 @@ class MatchSimulation {
                             sourceSlotIndex = slotIdx,
                             sourceTowerLevel = tower.level,
                             slowFactor = slow,
-                            slowDuration = dur
+                            slowDuration = dur,
+                            stunDuration = if (triggersDeepFreeze) 0.85f else 0f,
+                            brittleMultiplier = if (appliesBrittle) 1.28f else 1f,
+                            brittleDuration = if (appliesBrittle) 3.2f else 0f
                         )
                     }
                     effects.add(
@@ -1030,33 +1232,41 @@ class MatchSimulation {
                             kind = EffectKind.FROST_NOVA,
                             position = plotPos,
                             radius = range,
-                            duration = if (tower.level >= 4) 0.50f else 0.42f
+                            duration = if (tower.level >= 4) 0.52f else 0.42f
                         )
                     )
                     updatedTowers[slotIdx] = tower.copy(
                         cooldownRemaining = nextCooldownAfterShot,
                         firePulse = 1f,
-                        upgradeFlash = nextUpgradeFlash
+                        upgradeFlash = nextUpgradeFlash,
+                        pulseCounter = nextPulseCount
                     )
                 } else {
                     val target = selectTarget(inRange, tower.targetingMode, kingdom.isSummonsFrenzied)
                     val targetPos = target.position(map)
                     val angle = atan2(targetPos.y - plotPos.y, targetPos.x - plotPos.x)
                     val projSpeed = when (tower.type) {
-                        TowerType.ARCHER -> 0.92f + (tower.level - 1) * 0.06f
-                        TowerType.ARCANE -> 1.05f + (tower.level - 1) * 0.05f
-                        TowerType.BOMBARD -> 0.62f + (tower.level - 1) * 0.03f
-                        TowerType.PYRE -> 0.78f + (tower.level - 1) * 0.04f
+                        TowerType.ARCHER -> 0.96f + (tower.level - 1) * 0.06f
+                        TowerType.ARCANE -> if (tower.level >= 4 && tower.branch == TowerBranch.B) 1.45f else 1.05f + (tower.level - 1) * 0.05f
+                        TowerType.BOMBARD -> 0.64f + (tower.level - 1) * 0.03f
+                        TowerType.PYRE -> if (tower.level >= 4 && tower.branch == TowerBranch.B) 1.25f else 0.80f + (tower.level - 1) * 0.04f
                         TowerType.FROST -> 0.80f
                     }
-                    val baseDamage = tower.type.damageAt(tower.level)
+                    val baseDamage = tower.type.damageAt(tower.level, tower.branch)
                     val splashRadius = tower.type.splashRadiusAt(tower.level)
-                    val slowFactor = tower.type.slowFactorAt(tower.level)
-                    val slowDuration = tower.type.slowDurationAt(tower.level)
-                    val chainCount = tower.type.chainTargetsAt(tower.level)
-                    val burnDps = tower.type.burnDpsAt(tower.level)
-                    val burnDuration = tower.type.burnDurationAt(tower.level)
-                    val armorShred = tower.type.armorShredAt(tower.level)
+                    val slowFactor = tower.type.slowFactorAt(tower.level, tower.branch)
+                    val slowDuration = tower.type.slowDurationAt(tower.level, tower.branch)
+                    val chainCount = tower.type.chainTargetsAt(tower.level, tower.branch)
+                    val burnDps = tower.type.burnDpsAt(tower.level, tower.branch)
+                    val burnDuration = tower.type.burnDurationAt(tower.level, tower.branch)
+                    val armorShred = tower.type.armorShredAt(tower.level, tower.branch)
+                    val burnExplodes = tower.type == TowerType.PYRE && tower.level >= TowerType.MAX_LEVEL && tower.branch == TowerBranch.A
+                    val poisonDps = tower.type.poisonDpsAt(tower.level, tower.branch)
+                    val poisonDuration = tower.type.poisonDurationAt(tower.level, tower.branch)
+                    val stunDur = if (tower.type == TowerType.BOMBARD && tower.level >= TowerType.MAX_LEVEL && tower.branch == TowerBranch.B) 0.55f else 0f
+                    val armorBonus = if (tower.type == TowerType.BOMBARD && tower.level >= TowerType.MAX_LEVEL && tower.branch == TowerBranch.B) 1.40f else 1f
+                    val maxHpBonus = if (tower.type == TowerType.ARCANE && tower.level >= TowerType.MAX_LEVEL && tower.branch == TowerBranch.B) 0.08f else 0f
+                    val clusterCount = if (tower.type == TowerType.BOMBARD && tower.level >= TowerType.MAX_LEVEL && tower.branch == TowerBranch.A) 3 else 0
 
                     survivingProjectiles.add(
                         ProjectileEntity(
@@ -1064,6 +1274,7 @@ class MatchSimulation {
                             sourceTowerType = tower.type,
                             sourceSlotIndex = slotIdx,
                             towerLevel = tower.level,
+                            towerBranch = tower.branch,
                             from = plotPos,
                             current = plotPos,
                             targetTroopId = target.id,
@@ -1077,47 +1288,63 @@ class MatchSimulation {
                             armorPiercing = tower.type.armorPiercing,
                             burnDps = burnDps,
                             burnDuration = burnDuration,
-                            armorShred = armorShred
+                            armorShred = armorShred,
+                            burnExplodesOnDeath = burnExplodes,
+                            poisonDps = poisonDps,
+                            poisonDuration = poisonDuration,
+                            stunDuration = stunDur,
+                            armorBonusMultiplier = armorBonus,
+                            maxHpBonusFraction = maxHpBonus,
+                            clusterBomblets = clusterCount
                         )
                     )
 
-                    // Archer Lv.3 (Twin-Bolt Keep) and Lv.4 (Sovereign Ballista) fire a secondary volley bolt
-                    if (tower.type.volleyTargetsAt(tower.level) > 1) {
-                        val remainingTargets = inRange.filter { it.id != target.id }
-                        val secondaryTarget = if (remainingTargets.isNotEmpty()) {
-                            selectTarget(remainingTargets, tower.targetingMode, kingdom.isSummonsFrenzied)
-                        } else {
-                            target
-                        }
-                        val secondaryDamageScale = when {
-                            secondaryTarget.id != target.id && tower.level >= 4 -> 0.80f
-                            secondaryTarget.id != target.id -> 0.65f
-                            tower.level >= 4 -> 0.45f
-                            else -> 0.35f
-                        }
-                        // Slight lateral offset from tower turret so twin bolts read distinctly in flight
-                        val perpX = -kotlin.math.sin(angle) * 0.014f
-                        val perpY = kotlin.math.cos(angle) * 0.014f
-                        val twinStart = Vec2(plotPos.x + perpX, plotPos.y + perpY)
-                        survivingProjectiles.add(
-                            ProjectileEntity(
-                                id = allocId(),
-                                sourceTowerType = tower.type,
-                                sourceSlotIndex = slotIdx,
-                                towerLevel = tower.level,
-                                from = twinStart,
-                                current = twinStart,
-                                targetTroopId = secondaryTarget.id,
-                                lastKnownTargetPos = secondaryTarget.position(map),
-                                damage = baseDamage * secondaryDamageScale,
-                                speed = projSpeed * 0.94f,
-                                splashRadius = splashRadius,
-                                slowFactor = slowFactor,
-                                slowDuration = slowDuration,
-                                chainCount = chainCount,
-                                armorPiercing = tower.type.armorPiercing
+                    // Archer Lv.3 fires 2 bolts, Lv.4A Sovereign Volley fires 3 bolts, Lv.4B Venomwood fires 2 poison bolts
+                    val extraBolts = (tower.type.volleyTargetsAt(tower.level, tower.branch) - 1).coerceAtLeast(0)
+                    if (extraBolts > 0) {
+                        val chosenIds = mutableSetOf(target.id)
+                        val perpX = -kotlin.math.sin(angle) * 0.015f
+                        val perpY = kotlin.math.cos(angle) * 0.015f
+                        for (boltIdx in 0 until extraBolts) {
+                            val remainingTargets = inRange.filter { it.id !in chosenIds }
+                            val extraTarget = if (remainingTargets.isNotEmpty()) {
+                                selectTarget(remainingTargets, tower.targetingMode, kingdom.isSummonsFrenzied).also {
+                                    chosenIds.add(it.id)
+                                }
+                            } else {
+                                target
+                            }
+                            val extraDamageScale = when {
+                                extraTarget.id != target.id && tower.level >= 4 -> 0.82f
+                                extraTarget.id != target.id -> 0.65f
+                                tower.level >= 4 -> 0.48f
+                                else -> 0.35f
+                            }
+                            val sideSign = if (boltIdx % 2 == 0) 1f else -1f
+                            val boltStart = Vec2(plotPos.x + perpX * sideSign, plotPos.y + perpY * sideSign)
+                            survivingProjectiles.add(
+                                ProjectileEntity(
+                                    id = allocId(),
+                                    sourceTowerType = tower.type,
+                                    sourceSlotIndex = slotIdx,
+                                    towerLevel = tower.level,
+                                    towerBranch = tower.branch,
+                                    from = boltStart,
+                                    current = boltStart,
+                                    targetTroopId = extraTarget.id,
+                                    lastKnownTargetPos = extraTarget.position(map),
+                                    damage = baseDamage * extraDamageScale,
+                                    speed = projSpeed * (0.94f - boltIdx * 0.03f),
+                                    splashRadius = splashRadius,
+                                    slowFactor = slowFactor,
+                                    slowDuration = slowDuration,
+                                    chainCount = chainCount,
+                                    armorPiercing = tower.type.armorPiercing,
+                                    poisonDps = poisonDps,
+                                    poisonDuration = poisonDuration
+                                )
                             )
-                        )
+                        }
                     }
 
                     updatedTowers[slotIdx] = tower.copy(

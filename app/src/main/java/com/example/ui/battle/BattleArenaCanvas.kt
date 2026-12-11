@@ -621,7 +621,7 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
         if (isInteractive && selectedPlotIndex != null && selectedPlotIndex in buildPlots.indices) {
             val plot = buildPlots[selectedPlotIndex]
             val existing = kingdom.towers[selectedPlotIndex]
-            val range = existing?.type?.rangeAt(existing.level)
+            val range = existing?.type?.rangeAt(existing.level, existing.branch)
                 ?: previewTowerType?.rangeAt(1)
             val accentColor = existing?.type?.accentColor()
                 ?: previewTowerType?.accentColor()
@@ -779,7 +779,8 @@ fun TowerVisualPreview(
     level: Int,
     modifier: Modifier = Modifier,
     isPlayer: Boolean = true,
-    showTierPips: Boolean = false
+    showTierPips: Boolean = false,
+    branch: com.example.game.model.TowerBranch = com.example.game.model.TowerBranch.A
 ) {
     val sprites = rememberArenaSpriteBank()
     Canvas(modifier = modifier) {
@@ -805,7 +806,8 @@ fun TowerVisualPreview(
             alpha = 1f,
             drawTierPips = showTierPips,
             pipUnit = unit * 0.85f,
-            sprites = sprites
+            sprites = sprites,
+            branch = branch
         )
     }
 }

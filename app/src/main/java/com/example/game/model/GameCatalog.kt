@@ -61,9 +61,23 @@ enum class TargetingMode(val label: String) {
     fun next(): TargetingMode = entries[(ordinal + 1) % entries.size]
 }
 
+enum class TowerBranch {
+    A,
+    B
+}
+
 data class TowerUpgradeTier(
     val level: Int,
     val tierTitle: String,
+    val combatPerk: String,
+    val visualSummary: String
+)
+
+data class TowerSpecialization(
+    val branch: TowerBranch,
+    val title: String,
+    val shortLabel: String,
+    val abilityTag: String,
     val combatPerk: String,
     val visualSummary: String
 )
@@ -92,29 +106,29 @@ enum class TowerType(
         title = "Archer Spire",
         shortName = "Archer",
         roleTag = "Rapid Precision • Volley",
-        description = "Long-range watchtower evolving from a single crossbow into a twin-bolt keep and sovereign ballista.",
-        synergyHint = "+20% dmg vs Chilled (+35% at Lv.4); twin volley at Lv.3+",
+        description = "Long-range watchtower evolving from a rapid bow into a twin-bolt keep, then branching into Sovereign Volley (3-arrow barrage) or Venomwood Marksman (armor-ignoring poison arrows).",
+        synergyHint = "+20% dmg vs Chilled (+35% at Lv.4); Lv.4 chooses 3-Arrow Volley or Poison",
         buildCost = 60,
         upgradeToLv2Cost = 110,
         upgradeToLv3Cost = 220,
         upgradeToLv4Cost = 420,
-        baseDamage = 15f,
+        baseDamage = 17f,
         baseRange = 0.30f,
-        baseFireInterval = 0.56f
+        baseFireInterval = 0.51f
     ),
     ARCANE(
         title = "Arcane Spire",
         shortName = "Arcane",
         roleTag = "Armor Pierce • Chain",
-        description = "Channels violet runic bolts that ignore armor and arc across more enemies with every tier.",
-        synergyHint = "Ignores armor; chains up to 4 foes at Lv.4",
+        description = "Channels violet runic bolts that ignore armor, branching at Lv.4 into Astral Nexus (5-target storm chain) or Void Disintegrator (high-damage boss-shredding beam).",
+        synergyHint = "Ignores armor; Lv.4 chooses 5-Chain Storm or Void Disintegrator",
         buildCost = 105,
         upgradeToLv2Cost = 175,
         upgradeToLv3Cost = 320,
         upgradeToLv4Cost = 580,
-        baseDamage = 26f,
+        baseDamage = 30f,
         baseRange = 0.27f,
-        baseFireInterval = 0.95f,
+        baseFireInterval = 0.88f,
         chainCount = 1,
         armorPiercing = true
     ),
@@ -122,15 +136,15 @@ enum class TowerType(
         title = "Frost Obelisk",
         shortName = "Frost",
         roleTag = "AoE Chill • Control",
-        description = "Emits full-range freezing pulses that deepen slow strength and chill duration as the obelisk evolves.",
-        synergyHint = "Chills all in range; empowers Archer & Bombard hits",
+        description = "Emits freezing pulses that slow advancing waves, branching at Lv.4 into Absolute Zero (periodic ice stun) or Brittle Rime (+28% damage taken from all towers).",
+        synergyHint = "Chills all in range; Lv.4 chooses Deep Freeze Stun or Brittle Vulnerability",
         buildCost = 90,
         upgradeToLv2Cost = 150,
         upgradeToLv3Cost = 280,
         upgradeToLv4Cost = 520,
-        baseDamage = 12f,
+        baseDamage = 14f,
         baseRange = 0.24f,
-        baseFireInterval = 1.20f,
+        baseFireInterval = 1.12f,
         splashRadius = 0f,
         slowFactor = 0.62f,
         slowDuration = 2.4f,
@@ -141,30 +155,30 @@ enum class TowerType(
         title = "Bombard Cannon",
         shortName = "Bombard",
         roleTag = "Heavy Splash • Siege",
-        description = "Black-powder artillery evolving into a twin siege battery and dragonfire citadel with wider blast radii.",
-        synergyHint = "+20% splash vs Chilled (+35% at Lv.4); wider AoE per tier",
+        description = "Black-powder artillery branching at Lv.4 into Dragonfire Citadel (3-bomblet cluster barrage) or Tremor Siege (seismic stun + anti-armor slam).",
+        synergyHint = "+20% splash vs Chilled (+35% at Lv.4); Lv.4 chooses Cluster Bomblets or Seismic Stun",
         buildCost = 135,
         upgradeToLv2Cost = 215,
         upgradeToLv3Cost = 380,
         upgradeToLv4Cost = 680,
-        baseDamage = 44f,
+        baseDamage = 50f,
         baseRange = 0.28f,
-        baseFireInterval = 1.55f,
+        baseFireInterval = 1.44f,
         splashRadius = 0.115f
     ),
     PYRE(
         title = "Pyre Spire",
         shortName = "Pyre",
         roleTag = "Burn DoT • Armor Melt",
-        description = "Hurls alchemical fireballs that ignite clustered foes and melt armor so Archers and Bombards tear through heavy tanks.",
-        synergyHint = "Melts enemy armor (-4 to -11) & burns over time",
+        description = "Hurls alchemical fireballs that ignite foes and melt armor, branching at Lv.4 into Phoenix Crucible (burning foes explode on death) or Sunfire Beacon (long-range solar beam).",
+        synergyHint = "Melts armor & burns over time; Lv.4 chooses Inferno Death-Nova or Solar Lance",
         buildCost = 115,
         upgradeToLv2Cost = 190,
         upgradeToLv3Cost = 340,
         upgradeToLv4Cost = 600,
-        baseDamage = 18f,
+        baseDamage = 21f,
         baseRange = 0.27f,
-        baseFireInterval = 1.15f,
+        baseFireInterval = 1.06f,
         splashRadius = 0.085f,
         armorPiercing = true,
         supportsTargeting = true
@@ -173,86 +187,207 @@ enum class TowerType(
     val hasChillSynergy: Boolean
         get() = this == ARCHER || this == BOMBARD
 
-    fun tierSpec(level: Int): TowerUpgradeTier = when (this) {
-        ARCHER -> when (level.coerceIn(1, MAX_LEVEL)) {
-            1 -> TowerUpgradeTier(1, "Watchtower", "Swift single-target arrows", "Timber parapet & recurve bow")
-            2 -> TowerUpgradeTier(2, "Marksman Bastion", "+55% DMG, faster draw", "Stone bastion & steel bow")
-            3 -> TowerUpgradeTier(3, "Twin-Bolt Keep", "Fires 2-bolt volley", "Battlemented turret & twin crossbows")
-            else -> TowerUpgradeTier(4, "Sovereign Ballista", "Royal barrage, +35% Chill dmg", "Gilded citadel spire & heavy ballista")
+    fun specialization(branch: TowerBranch): TowerSpecialization = when (this) {
+        ARCHER -> when (branch) {
+            TowerBranch.A -> TowerSpecialization(
+                branch = TowerBranch.A,
+                title = "Sovereign Volley",
+                shortLabel = "3-Volley",
+                abilityTag = "3-Bolt Barrage",
+                combatPerk = "Fires 3 simultaneous arrows, +35% vs Chilled",
+                visualSummary = "Gilded ballista citadel & golden volley aura"
+            )
+            TowerBranch.B -> TowerSpecialization(
+                branch = TowerBranch.B,
+                title = "Venomwood Marksman",
+                shortLabel = "Venom",
+                abilityTag = "Poison Arrows",
+                combatPerk = "Armor-ignoring venom DoT (28 DPS for 4.5s)",
+                visualSummary = "Thorn-vine spire with bubbling venom vats"
+            )
         }
 
-        ARCANE -> when (level.coerceIn(1, MAX_LEVEL)) {
-            1 -> TowerUpgradeTier(1, "Apprentice Crystal", "Armor-piercing 1-chain bolt", "Slate plinth & floating crystal")
-            2 -> TowerUpgradeTier(2, "Runic Conduit", "Chains to 2 nearby foes", "Etched rune ring & 2 orbiting motes")
-            3 -> TowerUpgradeTier(3, "Archmage Sanctum", "Chains to 3 nearby foes", "Gilded sanctum & twin-spired prism")
-            else -> TowerUpgradeTier(4, "Astral Nexus", "Chains to 4 foes, astral bolts", "Celestial crown & astrolabe halo")
+        ARCANE -> when (branch) {
+            TowerBranch.A -> TowerSpecialization(
+                branch = TowerBranch.A,
+                title = "Astral Nexus",
+                shortLabel = "5-Chain",
+                abilityTag = "Arcane Storm",
+                combatPerk = "Chains lightning across 5 foes with wider reach",
+                visualSummary = "Celestial brass astrolabe crown & astral halo"
+            )
+            TowerBranch.B -> TowerSpecialization(
+                branch = TowerBranch.B,
+                title = "Void Disintegrator",
+                shortLabel = "Void Beam",
+                abilityTag = "Single-Target Beam",
+                combatPerk = "+65% DMG & +8% max-HP shred vs heavy/bosses",
+                visualSummary = "Obsidian rift spire & dark singularity orb"
+            )
         }
 
-        FROST -> when (level.coerceIn(1, MAX_LEVEL)) {
-            1 -> TowerUpgradeTier(1, "Rime Pillar", "38% AoE slow (2.4s)", "Circular ice core & 6-point spokes")
-            2 -> TowerUpgradeTier(2, "Glacier Spire", "46% AoE slow (2.6s)", "Hexagonal ice base & crystal star")
-            3 -> TowerUpgradeTier(3, "Permafrost Citadel", "53% AoE slow (2.8s)", "8-point frost fortress & ice shards")
-            else -> TowerUpgradeTier(4, "Absolute Zero Crown", "60% deep-freeze (3.2s)", "Sunburst crystal crown & twin halos")
+        FROST -> when (branch) {
+            TowerBranch.A -> TowerSpecialization(
+                branch = TowerBranch.A,
+                title = "Absolute Zero",
+                shortLabel = "Freeze",
+                abilityTag = "Deep Freeze Stun",
+                combatPerk = "64% slow & shatters/stuns foes every 3rd pulse",
+                visualSummary = "Frozen cathedral spire & radiant crystal crown"
+            )
+            TowerBranch.B -> TowerSpecialization(
+                branch = TowerBranch.B,
+                title = "Brittle Rime",
+                shortLabel = "Brittle",
+                abilityTag = "+28% Fragile Mark",
+                combatPerk = "Chilled foes take +28% DMG from ALL towers",
+                visualSummary = "Sapphire diamond-prism spire & razor shards"
+            )
         }
 
-        BOMBARD -> when (level.coerceIn(1, MAX_LEVEL)) {
-            1 -> TowerUpgradeTier(1, "Iron Mortar", "Explosive siege shells", "Stone platform & single iron barrel")
-            2 -> TowerUpgradeTier(2, "Reinforced Howitzer", "Wider splash & heavier blast", "Riveted turret & brass-banded cannon")
-            3 -> TowerUpgradeTier(3, "Twin Siege Battery", "Expanded AoE bombardment", "Armored bunker & twin heavy barrels")
-            else -> TowerUpgradeTier(4, "Dragonfire Citadel", "Massive blast, +35% Chill dmg", "Gilded fortress & molten exhaust vents")
+        BOMBARD -> when (branch) {
+            TowerBranch.A -> TowerSpecialization(
+                branch = TowerBranch.A,
+                title = "Dragonfire Citadel",
+                shortLabel = "Cluster",
+                abilityTag = "Cluster Barrage",
+                combatPerk = "Blasts scatter 3 secondary mini-bomblets",
+                visualSummary = "Gilded dragon-cannon keep & molten vents"
+            )
+            TowerBranch.B -> TowerSpecialization(
+                branch = TowerBranch.B,
+                title = "Tremor Siege",
+                shortLabel = "Seismic",
+                abilityTag = "Stun & Anti-Armor",
+                combatPerk = "0.55s AoE stun & +40% DMG vs armored/siege",
+                visualSummary = "Bronze earth-breaker monolith & tectonic cracks"
+            )
         }
 
-        PYRE -> when (level.coerceIn(1, MAX_LEVEL)) {
-            1 -> TowerUpgradeTier(1, "Ember Brazier", "Ignites foes & melts 4 armor", "Bronze fire bowl & cinder orb")
-            2 -> TowerUpgradeTier(2, "Alchemist Furnace", "Stronger burn, melts 6 armor", "Iron-banded kiln & twin vents")
-            3 -> TowerUpgradeTier(3, "Solar Obelisk", "Blazing AoE, melts 8 armor", "Gilded sun spire & flame halo")
-            else -> TowerUpgradeTier(4, "Phoenix Crucible", "Infernal sear, melts 11 armor", "Crown furnace & orbiting flames")
+        PYRE -> when (branch) {
+            TowerBranch.A -> TowerSpecialization(
+                branch = TowerBranch.A,
+                title = "Phoenix Crucible",
+                shortLabel = "Inferno",
+                abilityTag = "Death Explosion",
+                combatPerk = "Melts 14 armor; burning foes explode on death",
+                visualSummary = "Obsidian phoenix furnace & blazing fire crown"
+            )
+            TowerBranch.B -> TowerSpecialization(
+                branch = TowerBranch.B,
+                title = "Sunfire Beacon",
+                shortLabel = "Solar",
+                abilityTag = "Solar Lance",
+                combatPerk = "+32% range & +50% direct solar burn DMG",
+                visualSummary = "Ivory-gold solar temple & parabolic sun mirror"
+            )
         }
     }
 
-    fun burnDpsAt(level: Int): Float = when {
+    fun tierSpec(level: Int, branch: TowerBranch = TowerBranch.A): TowerUpgradeTier {
+        if (level >= MAX_LEVEL) {
+            val spec = specialization(branch)
+            return TowerUpgradeTier(MAX_LEVEL, spec.title, spec.combatPerk, spec.visualSummary)
+        }
+        return when (this) {
+            ARCHER -> when (level.coerceIn(1, 3)) {
+                1 -> TowerUpgradeTier(1, "Watchtower", "Swift single-target arrows", "Timber parapet & recurve bow")
+                2 -> TowerUpgradeTier(2, "Marksman Bastion", "+60% DMG, faster draw", "Stone bastion & steel bow")
+                else -> TowerUpgradeTier(3, "Twin-Bolt Keep", "Fires 2-bolt volley", "Battlemented turret & twin crossbows")
+            }
+
+            ARCANE -> when (level.coerceIn(1, 3)) {
+                1 -> TowerUpgradeTier(1, "Apprentice Crystal", "Armor-piercing 1-chain bolt", "Slate plinth & floating crystal")
+                2 -> TowerUpgradeTier(2, "Runic Conduit", "Chains to 2 nearby foes", "Etched rune ring & 2 orbiting motes")
+                else -> TowerUpgradeTier(3, "Archmage Sanctum", "Chains to 3 nearby foes", "Gilded sanctum & twin-spired prism")
+            }
+
+            FROST -> when (level.coerceIn(1, 3)) {
+                1 -> TowerUpgradeTier(1, "Rime Pillar", "38% AoE slow (2.4s)", "Circular ice core & 6-point spokes")
+                2 -> TowerUpgradeTier(2, "Glacier Spire", "46% AoE slow (2.6s)", "Hexagonal ice base & crystal star")
+                else -> TowerUpgradeTier(3, "Permafrost Citadel", "53% AoE slow (2.8s)", "8-point frost fortress & ice shards")
+            }
+
+            BOMBARD -> when (level.coerceIn(1, 3)) {
+                1 -> TowerUpgradeTier(1, "Iron Mortar", "Explosive siege shells", "Stone platform & single iron barrel")
+                2 -> TowerUpgradeTier(2, "Reinforced Howitzer", "Wider splash & heavier blast", "Riveted turret & brass-banded cannon")
+                else -> TowerUpgradeTier(3, "Twin Siege Battery", "Expanded AoE bombardment", "Armored bunker & twin heavy barrels")
+            }
+
+            PYRE -> when (level.coerceIn(1, 3)) {
+                1 -> TowerUpgradeTier(1, "Ember Brazier", "Ignites foes & melts 4 armor", "Bronze fire bowl & cinder orb")
+                2 -> TowerUpgradeTier(2, "Alchemist Furnace", "Stronger burn, melts 6 armor", "Iron-banded kiln & twin vents")
+                else -> TowerUpgradeTier(3, "Solar Obelisk", "Blazing AoE, melts 8 armor", "Gilded sun spire & flame halo")
+            }
+        }
+    }
+
+    fun burnDpsAt(level: Int, branch: TowerBranch = TowerBranch.A): Float = when {
         this != PYRE -> 0f
-        level <= 1 -> 12f
-        level == 2 -> 20f
-        level == 3 -> 32f
-        else -> 48f
+        level <= 1 -> 14f
+        level == 2 -> 24f
+        level == 3 -> 38f
+        branch == TowerBranch.B -> 64f
+        else -> 54f
     }
 
-    fun burnDurationAt(level: Int): Float = when {
+    fun burnDurationAt(level: Int, branch: TowerBranch = TowerBranch.A): Float = when {
         this != PYRE -> 0f
         level <= 1 -> 3.5f
         level == 2 -> 4.0f
         level == 3 -> 4.5f
-        else -> 5.0f
+        branch == TowerBranch.B -> 5.0f
+        else -> 5.5f
     }
 
-    fun armorShredAt(level: Int): Float = when {
+    fun armorShredAt(level: Int, branch: TowerBranch = TowerBranch.A): Float = when {
         this != PYRE -> 0f
         level <= 1 -> 4f
         level == 2 -> 6f
-        level == 3 -> 8f
+        level == 3 -> 9f
+        branch == TowerBranch.A -> 14f
         else -> 11f
     }
 
-    fun damageAt(level: Int): Float = when (level) {
-        1 -> baseDamage
-        2 -> baseDamage * 1.55f
-        3 -> baseDamage * 2.35f
-        else -> baseDamage * 3.45f
+    fun poisonDpsAt(level: Int, branch: TowerBranch): Float =
+        if (this == ARCHER && level >= MAX_LEVEL && branch == TowerBranch.B) 28f else 0f
+
+    fun poisonDurationAt(level: Int, branch: TowerBranch): Float =
+        if (this == ARCHER && level >= MAX_LEVEL && branch == TowerBranch.B) 4.5f else 0f
+
+    fun damageAt(level: Int, branch: TowerBranch = TowerBranch.A): Float {
+        val base = when (level) {
+            1 -> baseDamage
+            2 -> baseDamage * 1.62f
+            3 -> baseDamage * 2.48f
+            else -> baseDamage * 3.60f
+        }
+        if (level < MAX_LEVEL) return base
+        return when (this) {
+            ARCANE -> if (branch == TowerBranch.B) base * 1.65f else base
+            PYRE -> if (branch == TowerBranch.B) base * 1.50f else base
+            else -> base
+        }
     }
 
-    fun rangeAt(level: Int): Float = when (level) {
-        1 -> baseRange
-        2 -> baseRange * 1.10f
-        3 -> baseRange * 1.22f
-        else -> baseRange * 1.32f
+    fun rangeAt(level: Int, branch: TowerBranch = TowerBranch.A): Float {
+        val base = when (level) {
+            1 -> baseRange
+            2 -> baseRange * 1.10f
+            3 -> baseRange * 1.22f
+            else -> baseRange * 1.32f
+        }
+        return if (this == PYRE && level >= MAX_LEVEL && branch == TowerBranch.B) base * 1.32f else base
     }
 
-    fun fireIntervalAt(level: Int): Float = when (level) {
-        1 -> baseFireInterval
-        2 -> baseFireInterval * 0.88f
-        3 -> baseFireInterval * 0.76f
-        else -> baseFireInterval * 0.66f
+    fun fireIntervalAt(level: Int, branch: TowerBranch = TowerBranch.A): Float {
+        val base = when (level) {
+            1 -> baseFireInterval
+            2 -> baseFireInterval * 0.86f
+            3 -> baseFireInterval * 0.74f
+            else -> baseFireInterval * 0.64f
+        }
+        return if (this == ARCANE && level >= MAX_LEVEL && branch == TowerBranch.B) base * 1.08f else base
     }
 
     fun splashRadiusAt(level: Int): Float = when {
@@ -263,31 +398,35 @@ enum class TowerType(
         else -> splashRadius * 1.48f
     }
 
-    fun slowFactorAt(level: Int): Float = when {
+    fun slowFactorAt(level: Int, branch: TowerBranch = TowerBranch.A): Float = when {
         slowFactor >= 1f -> 1f
         level == 1 -> slowFactor
         level == 2 -> slowFactor - 0.08f
         level == 3 -> slowFactor - 0.15f
-        else -> slowFactor - 0.22f
+        branch == TowerBranch.A -> slowFactor - 0.26f
+        else -> slowFactor - 0.20f
     }
 
-    fun slowDurationAt(level: Int): Float = when {
+    fun slowDurationAt(level: Int, branch: TowerBranch = TowerBranch.A): Float = when {
         slowDuration <= 0f -> 0f
         level == 1 -> slowDuration
         level == 2 -> slowDuration + 0.15f
         level == 3 -> slowDuration + 0.40f
+        branch == TowerBranch.A -> slowDuration + 1.0f
         else -> slowDuration + 0.80f
     }
 
-    fun chainTargetsAt(level: Int): Int = when {
+    fun chainTargetsAt(level: Int, branch: TowerBranch = TowerBranch.A): Int = when {
         chainCount <= 0 -> 0
         level == 1 -> chainCount
         level == 2 -> chainCount + 1
         level == 3 -> chainCount + 2
-        else -> chainCount + 3
+        branch == TowerBranch.A -> chainCount + 4 // 5-target Arcane Storm
+        else -> 0 // Void Disintegrator focuses all power into a single beam
     }
 
-    fun volleyTargetsAt(level: Int): Int = when {
+    fun volleyTargetsAt(level: Int, branch: TowerBranch = TowerBranch.A): Int = when {
+        this == ARCHER && level >= MAX_LEVEL && branch == TowerBranch.A -> 3
         this == ARCHER && level >= 3 -> 2
         else -> 1
     }
@@ -480,14 +619,15 @@ object GameCatalog {
     /**
      * Round-scaled HP multiplier for summoned attackers:
      * - Gentle early/mid curve (R1..R10: +5.5%/round) so matches comfortably pass 5 minutes.
-     * - Decisive late-game ramp (R11+: +11%/round) so summoned siege pushes break maxed Lv.4 defenses.
+     * - Decisive late-game ramp (R11..R15: +16%/round, R16+: +28%/round) so summoned siege
+     *   pushes can break maxed Lv.4 specialized defenses instead of stalling into endless matches.
      */
     fun summonedHpMultiplier(currentRound: Int): Float {
         val r = maxOf(1, currentRound)
-        return if (r <= 10) {
-            1f + (r - 1) * 0.055f
-        } else {
-            1.495f + (r - 10) * 0.11f
+        return when {
+            r <= 10 -> 1f + (r - 1) * 0.055f
+            r <= 15 -> 1.495f + (r - 10) * 0.16f
+            else -> 2.295f + (r - 15) * 0.28f
         }
     }
 
@@ -740,7 +880,7 @@ object GameCatalog {
                     roundNumber = round,
                     title = if (isBossRound) "Overtime Titan #$overtimeTier" else "Overtime Surge #$overtimeTier",
                     troops = troops,
-                    hpMultiplier = 1.65f + overtimeTier * 0.16f,
+                    hpMultiplier = 1.70f + overtimeTier * 0.24f,
                     spawnIntervalSeconds = (0.40f - (overtimeTier - 1) * 0.025f).coerceAtLeast(0.22f),
                     isOvertime = true,
                     hasBoss = isBossRound

@@ -155,7 +155,7 @@ fun BattleScreen(
     onPlotTapped: (Int?) -> Unit,
     onPreviewTower: (TowerType?) -> Unit = {},
     onBuildTower: (TowerType) -> Unit,
-    onUpgradeTower: () -> Unit,
+    onUpgradeTower: (com.example.game.model.TowerBranch) -> Unit,
     onSellTower: () -> Unit,
     onCycleTargeting: () -> Unit,
     onSummonTroop: (TroopType) -> Unit,
@@ -189,9 +189,9 @@ fun BattleScreen(
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onBuildTower(tower)
     }
-    val onUpgradeTowerWithHaptic: () -> Unit = {
+    val onUpgradeTowerWithHaptic: (com.example.game.model.TowerBranch) -> Unit = { branch ->
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        onUpgradeTower()
+        onUpgradeTower(branch)
     }
     val onSummonTroopWithHaptic: (TroopType) -> Unit = { troop ->
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1449,7 +1449,7 @@ private fun BattleCommandDeck(
     onSummonTroop: (TroopType) -> Unit,
     onPreviewTower: (TowerType?) -> Unit,
     onBuildTower: (TowerType) -> Unit,
-    onUpgradeTower: () -> Unit,
+    onUpgradeTower: (com.example.game.model.TowerBranch) -> Unit,
     onSellTower: () -> Unit,
     onCycleTargeting: () -> Unit,
     onDismissSelection: () -> Unit
@@ -1902,7 +1902,7 @@ private fun ConstructTowerDock(
 private fun InspectTowerDock(
     tower: TowerEntity,
     playerGold: Int,
-    onUpgrade: () -> Unit,
+    onUpgrade: (com.example.game.model.TowerBranch) -> Unit,
     onSell: () -> Unit,
     onCycleTargeting: () -> Unit,
     onDismiss: () -> Unit
@@ -1911,52 +1911,55 @@ private fun InspectTowerDock(
     val canUpgrade = upgradeCost != null && playerGold >= upgradeCost
     val refund = tower.type.sellRefundAt(tower.level)
     val accent = tower.type.accentColor()
-    val currentTier = tower.type.tierSpec(tower.level)
+    val currentTier = tower.type.tierSpec(tower.level, tower.branch)
     val nextLevel = (tower.level + 1).takeIf { upgradeCost != null }
-    val nextTier = nextLevel?.let { tower.type.tierSpec(it) }
+    val isBranchChoice = nextLevel == TowerType.MAX_LEVEL
+    val nextTier = nextLevel?.let { tower.type.tierSpec(it, tower.branch) }
 
-    val curDmg = tower.type.damageAt(tower.level).toInt()
-    val curRate = tower.type.fireIntervalAt(tower.level)
-    val curRng = (tower.type.rangeAt(tower.level) * 100).toInt()
+    val curDmg = tower.type.damageAt(tower.level, tower.branch).toInt()
+    val curRate = tower.type.fireIntervalAt(tower.level, tower.branch)
+    val curRng = (tower.type.rangeAt(tower.level, tower.branch) * 100).toInt()
 
-    val dmgText = if (nextLevel != null) {
+    val dmgText = if (nextLevel != null && !isBranchChoice) {
         "DMG $curDmg→${tower.type.damageAt(nextLevel).toInt()}"
     } else {
         "DMG $curDmg"
     }
-    val rateText = if (nextLevel != null) {
+    val rateText = if (nextLevel != null && !isBranchChoice) {
         "${"%.2f".format(Locale.US, curRate)}→${"%.2f".format(Locale.US, tower.type.fireIntervalAt(nextLevel))}s"
     } else {
         "${"%.2f".format(Locale.US, curRate)}s"
     }
-    val rngText = if (nextLevel != null) {
+    val rngText = if (nextLevel != null && !isBranchChoice) {
         "RNG $curRng→${(tower.type.rangeAt(nextLevel) * 100).toInt()}"
     } else {
         "RNG $curRng"
     }
     val specialText = when (tower.type) {
         TowerType.FROST -> {
-            val slowPct = ((1f - tower.type.slowFactorAt(tower.level)) * 100).toInt()
-            if (nextLevel != null) {
+            val slowPct = ((1f - tower.type.slowFactorAt(tower.level, tower.branch)) * 100).toInt()
+            if (nextLevel != null && !isBranchChoice) {
                 val nextSlow = ((1f - tower.type.slowFactorAt(nextLevel)) * 100).toInt()
                 "Slow $slowPct→$nextSlow%"
             } else {
-                "Slow $slowPct% (${"%.1f".format(Locale.US, tower.type.slowDurationAt(tower.level))}s)"
+                "Slow $slowPct% (${"%.1f".format(Locale.US, tower.type.slowDurationAt(tower.level, tower.branch))}s)"
             }
         }
 
         TowerType.ARCANE -> {
-            val chains = tower.type.chainTargetsAt(tower.level)
-            if (nextLevel != null) {
+            val chains = tower.type.chainTargetsAt(tower.level, tower.branch)
+            if (nextLevel != null && !isBranchChoice) {
                 "Chain $chains→${tower.type.chainTargetsAt(nextLevel)}"
-            } else {
+            } else if (chains > 0) {
                 "Chain $chains"
+            } else {
+                "Void Beam"
             }
         }
 
         TowerType.BOMBARD -> {
             val curSplash = (tower.type.splashRadiusAt(tower.level) * 100).toInt()
-            if (nextLevel != null) {
+            if (nextLevel != null && !isBranchChoice) {
                 "AoE $curSplash→${(tower.type.splashRadiusAt(nextLevel) * 100).toInt()}"
             } else {
                 "AoE $curSplash"
@@ -1964,9 +1967,13 @@ private fun InspectTowerDock(
         }
 
         TowerType.ARCHER -> {
-            val curVolley = tower.type.volleyTargetsAt(tower.level)
-            if (nextLevel != null && tower.type.volleyTargetsAt(nextLevel) > curVolley) {
+            val curVolley = tower.type.volleyTargetsAt(tower.level, tower.branch)
+            if (tower.level >= TowerType.MAX_LEVEL && tower.branch == com.example.game.model.TowerBranch.B) {
+                "Venom 28/s"
+            } else if (nextLevel != null && !isBranchChoice && tower.type.volleyTargetsAt(nextLevel) > curVolley) {
                 "Volley 1→2"
+            } else if (curVolley >= 3) {
+                "3-Bolt Volley"
             } else if (curVolley > 1) {
                 "Twin Volley"
             } else {
@@ -1975,14 +1982,14 @@ private fun InspectTowerDock(
         }
 
         TowerType.PYRE -> {
-            val curBurn = tower.type.burnDpsAt(tower.level).toInt()
-            val curShred = tower.type.armorShredAt(tower.level).toInt()
-            if (nextLevel != null) {
+            val curBurn = tower.type.burnDpsAt(tower.level, tower.branch).toInt()
+            val curShred = tower.type.armorShredAt(tower.level, tower.branch).toInt()
+            if (nextLevel != null && !isBranchChoice) {
                 val nextBurn = tower.type.burnDpsAt(nextLevel).toInt()
                 val nextShred = tower.type.armorShredAt(nextLevel).toInt()
                 "Burn $curBurn→$nextBurn/s • -$curShred→-$nextShred Arm"
             } else {
-                "Burn $curBurn/s (${"%.1f".format(Locale.US, tower.type.burnDurationAt(tower.level))}s) • -$curShred Arm"
+                "Burn $curBurn/s (${"%.1f".format(Locale.US, tower.type.burnDurationAt(tower.level, tower.branch))}s) • -$curShred Arm"
             }
         }
     }
@@ -2010,7 +2017,8 @@ private fun InspectTowerDock(
                 TowerVisualPreview(
                     type = tower.type,
                     level = tower.level,
-                    modifier = Modifier.size(24.dp)
+                    branch = tower.branch,
+                    modifier = Modifier.size(26.dp)
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
@@ -2089,7 +2097,7 @@ private fun InspectTowerDock(
             }
         }
 
-        // Visual evolution preview (current -> next tier look & perk) + live stat delta line
+        // Visual evolution preview or Lv.4 Branch prompt
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2109,7 +2117,18 @@ private fun InspectTowerDock(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (nextTier != null) {
+                if (isBranchChoice) {
+                    Text(
+                        text = "Choose Lv.4 Specialization (${upgradeCost}g):",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = SovereignGoldBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (nextTier != null) {
                     Text(
                         text = "Next: ${nextTier.tierTitle} (${nextTier.combatPerk})",
                         style = MaterialTheme.typography.labelSmall.copy(
@@ -2122,7 +2141,7 @@ private fun InspectTowerDock(
                     )
                 } else {
                     Text(
-                        text = "Apex Tier • ${currentTier.combatPerk}",
+                        text = "★ ${currentTier.combatPerk}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
@@ -2133,7 +2152,7 @@ private fun InspectTowerDock(
                     )
                 }
             }
-            if (nextLevel != null) {
+            if (nextLevel != null && !isBranchChoice) {
                 Spacer(Modifier.width(6.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -2162,7 +2181,7 @@ private fun InspectTowerDock(
                         )
                     }
                 }
-            } else if (tower.type.hasChillSynergy) {
+            } else if (tower.level >= TowerType.MAX_LEVEL && tower.type.hasChillSynergy) {
                 Spacer(Modifier.width(6.dp))
                 val chillPct = ((tower.type.chillBonusMultiplierAt(tower.level) - 1f) * 100).toInt()
                 Text(
@@ -2173,39 +2192,114 @@ private fun InspectTowerDock(
             }
         }
 
+        // At Lv.3, show 2 dramatic side-by-side Lv.4 Specialization Branch cards
+        if (isBranchChoice && upgradeCost != null) {
+            val specA = tower.type.specialization(com.example.game.model.TowerBranch.A)
+            val specB = tower.type.specialization(com.example.game.model.TowerBranch.B)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (spec in listOf(specA, specB)) {
+                    val tag = if (spec.branch == com.example.game.model.TowerBranch.A) {
+                        "upgrade_tower_button"
+                    } else {
+                        "upgrade_tower_branch_b_button"
+                    }
+                    Surface(
+                        onClick = { if (canUpgrade) onUpgrade(spec.branch) },
+                        enabled = canUpgrade,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(tag),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (canUpgrade) SlateSurfaceHigh else SlateSurface,
+                        border = BorderStroke(
+                            width = if (canUpgrade) 1.5.dp else 1.dp,
+                            color = if (canUpgrade) {
+                                if (spec.branch == com.example.game.model.TowerBranch.A) SovereignGold else EmeraldEco
+                            } else {
+                                SlateBorder
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            TowerVisualPreview(
+                                type = tower.type,
+                                level = TowerType.MAX_LEVEL,
+                                branch = spec.branch,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = spec.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = if (canUpgrade) ParchmentInk else MutedSilver,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = spec.abilityTag,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                    color = if (canUpgrade) {
+                                        if (spec.branch == com.example.game.model.TowerBranch.A) SovereignGoldBright else EmeraldEco
+                                    } else {
+                                        CrimsonGlow
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Upgrade Button
-            Button(
-                onClick = onUpgrade,
-                enabled = canUpgrade,
-                modifier = Modifier
-                    .weight(1.35f)
-                    .height(44.dp)
-                    .testTag("upgrade_tower_button"),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SovereignGold,
-                    contentColor = OnGoldDark,
-                    disabledContainerColor = SlateSurfaceHigh,
-                    disabledContentColor = if (upgradeCost != null) CrimsonGlow else MutedSilver
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Upgrade,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = if (upgradeCost != null) "Lv.${tower.level + 1} (${upgradeCost}g)" else stringResource(R.string.action_max_level),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1
-                )
+            // Standard Upgrade Button (Lv.1 -> Lv.2, Lv.2 -> Lv.3, or MAX badge at Lv.4)
+            if (!isBranchChoice) {
+                Button(
+                    onClick = { onUpgrade(tower.branch) },
+                    enabled = canUpgrade,
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .height(44.dp)
+                        .testTag("upgrade_tower_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SovereignGold,
+                        contentColor = OnGoldDark,
+                        disabledContainerColor = SlateSurfaceHigh,
+                        disabledContentColor = if (upgradeCost != null) CrimsonGlow else MutedSilver
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Upgrade,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (upgradeCost != null) "Lv.${tower.level + 1} (${upgradeCost}g)" else stringResource(R.string.action_max_level),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
+                }
             }
 
             // Target Mode Button (hidden for AoE towers like Frost that don't use targeting)

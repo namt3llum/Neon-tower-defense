@@ -339,8 +339,9 @@ class MatchSimulationTest {
         )
         val g1After = afterHit.player.troops.first { it.id == 300L }
         val g2After = afterHit.player.troops.first { it.id == 301L }
-        assertEquals(290f - 26f, g1After.hp, 0.05f) // Full AP damage ignoring 10 armor
-        assertEquals(290f - 26f * 0.65f, g2After.hp, 0.05f) // Chain bounce damage
+        val expectedDmg = TowerType.ARCANE.damageAt(1)
+        assertEquals(290f - expectedDmg, g1After.hp, 0.05f) // Full AP damage ignoring 10 armor
+        assertEquals(290f - expectedDmg * 0.68f, g2After.hp, 0.05f) // Chain bounce damage
         assertTrue(afterHit.player.effects.any { it.kind == EffectKind.ARCANE_CHAIN })
 
         // 2. Dead primary target -> bolt fizzles cleanly without phantom chain bounces
@@ -663,7 +664,7 @@ class MatchSimulationTest {
         assertTrue(TowerType.BOMBARD.splashRadiusAt(4) > TowerType.BOMBARD.splashRadiusAt(1))
         assertTrue(TowerType.FROST.slowFactorAt(4) < TowerType.FROST.slowFactorAt(3))
         assertTrue(TowerType.FROST.slowDurationAt(4) > TowerType.FROST.slowDurationAt(1))
-        assertEquals(4, TowerType.ARCANE.chainTargetsAt(4))
+        assertEquals(5, TowerType.ARCANE.chainTargetsAt(4))
         assertEquals(1.35f, TowerType.ARCHER.chillBonusMultiplierAt(4), 0.001f)
         assertEquals(1.35f, TowerType.BOMBARD.chillBonusMultiplierAt(4), 0.001f)
     }
@@ -835,14 +836,14 @@ class MatchSimulationTest {
     fun pyreTower_ignitesCluster_meltsArmorForArcher_creditsBurnKillAndTotalDamageDealt() {
         val sim = MatchSimulation()
         // Verify catalog values
-        assertEquals(12f, TowerType.PYRE.burnDpsAt(1), 0.001f)
-        assertEquals(20f, TowerType.PYRE.burnDpsAt(2), 0.001f)
-        assertEquals(32f, TowerType.PYRE.burnDpsAt(3), 0.001f)
-        assertEquals(48f, TowerType.PYRE.burnDpsAt(4), 0.001f)
+        assertEquals(14f, TowerType.PYRE.burnDpsAt(1), 0.001f)
+        assertEquals(24f, TowerType.PYRE.burnDpsAt(2), 0.001f)
+        assertEquals(38f, TowerType.PYRE.burnDpsAt(3), 0.001f)
+        assertEquals(54f, TowerType.PYRE.burnDpsAt(4), 0.001f)
         assertEquals(3.5f, TowerType.PYRE.burnDurationAt(1), 0.001f)
-        assertEquals(5.0f, TowerType.PYRE.burnDurationAt(4), 0.001f)
+        assertEquals(5.5f, TowerType.PYRE.burnDurationAt(4), 0.001f)
         assertEquals(4f, TowerType.PYRE.armorShredAt(1), 0.001f)
-        assertEquals(11f, TowerType.PYRE.armorShredAt(4), 0.001f)
+        assertEquals(14f, TowerType.PYRE.armorShredAt(4), 0.001f)
         assertEquals(0f, TowerType.ARCHER.burnDpsAt(4), 0.001f)
         assertEquals(0f, TowerType.ARCHER.armorShredAt(4), 0.001f)
 
@@ -885,15 +886,17 @@ class MatchSimulationTest {
         )
         assertTrue(afterImpact.player.effects.any { it.kind == EffectKind.PYRE_FLARE })
         assertEquals(2, afterImpact.player.troops.size)
+        val pyreLv1Dmg = TowerType.PYRE.damageAt(1)
+        val pyreLv1Burn = TowerType.PYRE.burnDpsAt(1)
         for (g in afterImpact.player.troops) {
             assertTrue("Both clustered golems should be burning", g.isBurning)
-            assertEquals(12f, g.burnDps, 0.001f)
+            assertEquals(pyreLv1Burn, g.burnDps, 0.001f)
             assertEquals(6f, g.effectiveArmor, 0.001f) // 10 base armor - 4 Lv1 shred
-            assertEquals(290f - 18f, g.hp, 0.05f)
+            assertEquals(290f - pyreLv1Dmg, g.hp, 0.05f)
         }
-        assertEquals(36f, afterImpact.player.towers[2]!!.totalDamageDealt, 0.05f)
+        assertEquals(pyreLv1Dmg * 2f, afterImpact.player.towers[2]!!.totalDamageDealt, 0.05f)
 
-        // 2. Armor melt amplifies Archer physical hit on Rune Golem (15 - 6 = 9 vs 15 - 10 = 5)
+        // 2. Armor melt amplifies Archer physical hit on Rune Golem (damage - 6 vs damage - 10)
         fun archerHitDamageOnGolem(burning: Boolean): Float {
             val target = TroopEntity(
                 id = 1100L,
@@ -901,7 +904,7 @@ class MatchSimulationTest {
                 progress = 0.30f,
                 hp = 290f,
                 maxHp = 290f,
-                burnDps = if (burning) 12f else 0f,
+                burnDps = if (burning) pyreLv1Burn else 0f,
                 burnTimer = if (burning) 3.0f else 0f,
                 burnSourceSlot = if (burning) 1 else -1,
                 armorShred = if (burning) 4f else 0f
@@ -938,10 +941,11 @@ class MatchSimulationTest {
             return stepped.player.towers[2]!!.totalDamageDealt
         }
 
+        val archerLv1Dmg = TowerType.ARCHER.damageAt(1)
         val unmeltedArcherDmg = archerHitDamageOnGolem(burning = false)
         val meltedArcherDmg = archerHitDamageOnGolem(burning = true)
-        assertEquals(5f, unmeltedArcherDmg, 0.05f)
-        assertEquals(9f, meltedArcherDmg, 0.05f)
+        assertEquals(archerLv1Dmg - 10f, unmeltedArcherDmg, 0.05f)
+        assertEquals(archerLv1Dmg - 6f, meltedArcherDmg, 0.05f)
         assertTrue("Pyre armor melt must significantly amplify Archer damage", meltedArcherDmg > unmeltedArcherDmg)
 
         // 3. Weaker Lv1 burn must NOT downgrade stronger Lv4 burn DPS or shred
@@ -1434,5 +1438,67 @@ class MatchSimulationTest {
             assertTrue("Sovereign AI on $map should summon attackers", state.rival.totalTroopsSent >= 3)
             assertTrue("Sovereign AI income on $map must stay bounded", state.rival.incomePerTick <= ArenaMapLayout.MAX_PASSIVE_INCOME)
         }
+    }
+
+    @Test
+    fun level4Specializations_archerVolleyVsVenom_andBranchAbilitiesWork() {
+        val sim = MatchSimulation()
+
+        // 1. Archer Lv.4A Sovereign Volley fires 3 simultaneous projectiles
+        var stateA = sim.createInitialState(AiDifficulty.EASY)
+        stateA = stateA.copy(
+            player = stateA.player.copy(
+                gold = 3000,
+                troops = listOf(
+                    TroopEntity(1L, TroopType.RUNE_GOLEM, progress = 0.14f, hp = 900f, maxHp = 900f),
+                    TroopEntity(2L, TroopType.RUNE_GOLEM, progress = 0.16f, hp = 900f, maxHp = 900f),
+                    TroopEntity(3L, TroopType.RUNE_GOLEM, progress = 0.18f, hp = 900f, maxHp = 900f)
+                )
+            )
+        )
+        stateA = sim.applyCommand(stateA, MatchCommand.BuildTower(Side.PLAYER, 0, TowerType.ARCHER))
+        stateA = sim.applyCommand(stateA, MatchCommand.UpgradeTower(Side.PLAYER, 0))
+        stateA = sim.applyCommand(stateA, MatchCommand.UpgradeTower(Side.PLAYER, 0))
+        stateA = sim.applyCommand(stateA, MatchCommand.UpgradeTower(Side.PLAYER, 0, com.example.game.model.TowerBranch.A))
+        assertEquals(com.example.game.model.TowerBranch.A, stateA.player.towers[0]?.branch)
+        stateA = sim.step(stateA, 0.05f, opponentController = null)
+        assertEquals("Lv.4A Sovereign Volley should fire 3 arrows", 3, stateA.player.projectiles.size)
+
+        // 2. Archer Lv.4B Venomwood Marksman applies armor-ignoring Poison DoT
+        var stateB = sim.createInitialState(AiDifficulty.EASY)
+        stateB = stateB.copy(
+            player = stateB.player.copy(
+                gold = 3000,
+                troops = listOf(
+                    TroopEntity(10L, TroopType.IRON_BEHEMOTH, progress = 0.16f, hp = 1500f, maxHp = 1500f)
+                )
+            )
+        )
+        stateB = sim.applyCommand(stateB, MatchCommand.BuildTower(Side.PLAYER, 0, TowerType.ARCHER))
+        stateB = sim.applyCommand(stateB, MatchCommand.UpgradeTower(Side.PLAYER, 0))
+        stateB = sim.applyCommand(stateB, MatchCommand.UpgradeTower(Side.PLAYER, 0))
+        stateB = sim.applyCommand(stateB, MatchCommand.UpgradeTower(Side.PLAYER, 0, com.example.game.model.TowerBranch.B))
+        assertEquals(com.example.game.model.TowerBranch.B, stateB.player.towers[0]?.branch)
+        repeat(10) { stateB = sim.step(stateB, 0.05f, opponentController = null) }
+        val poisonedTarget = stateB.player.troops.firstOrNull { it.id == 10L }
+        assertTrue("Lv.4B Venomwood Marksman must poison hit target", poisonedTarget?.isPoisoned == true)
+
+        // 3. Frost Lv.4B Brittle Rime applies +28% vulnerability multiplier
+        var stateFrost = sim.createInitialState(AiDifficulty.EASY)
+        stateFrost = stateFrost.copy(
+            player = stateFrost.player.copy(
+                gold = 3000,
+                troops = listOf(
+                    TroopEntity(20L, TroopType.IRON_BEHEMOTH, progress = 0.16f, hp = 1500f, maxHp = 1500f)
+                )
+            )
+        )
+        stateFrost = sim.applyCommand(stateFrost, MatchCommand.BuildTower(Side.PLAYER, 0, TowerType.FROST))
+        stateFrost = sim.applyCommand(stateFrost, MatchCommand.UpgradeTower(Side.PLAYER, 0))
+        stateFrost = sim.applyCommand(stateFrost, MatchCommand.UpgradeTower(Side.PLAYER, 0))
+        stateFrost = sim.applyCommand(stateFrost, MatchCommand.UpgradeTower(Side.PLAYER, 0, com.example.game.model.TowerBranch.B))
+        stateFrost = sim.step(stateFrost, 0.05f, opponentController = null)
+        val brittleTarget = stateFrost.player.troops.firstOrNull { it.id == 20L }
+        assertTrue("Lv.4B Brittle Rime must mark targets Brittle", brittleTarget?.isBrittle == true)
     }
 }

@@ -102,16 +102,28 @@ class VisualRenderTest {
     }
 
     @Test
-    fun `all 39 realistic sprites and map backdrops decode cleanly`() {
+    fun `all 86 realistic sprites walk cycles and map backdrops decode cleanly`() {
         val sprites = loadSprites()
         for (type in TowerType.entries) {
             for (lv in 1..TowerType.MAX_LEVEL) {
                 assertNotNull("Missing tower sprite for $type Lv.$lv", sprites.towerSprite(type, lv))
             }
+            assertNotNull(
+                "Missing Lv.4 Branch B sprite for $type",
+                sprites.towerSprite(type, TowerType.MAX_LEVEL, com.example.game.model.TowerBranch.B)
+            )
         }
         for (type in TroopType.entries) {
             assertNotNull("Missing wave troop sprite for $type", sprites.troopSprite(type, isNeutralWave = true))
             assertNotNull("Missing summoned troop sprite for $type", sprites.troopSprite(type, isNeutralWave = false))
+            assertTrue(
+                "Expected 3 walk frames for wave $type",
+                sprites.walkFrameCount(type, isNeutralWave = true) == 3
+            )
+            assertTrue(
+                "Expected 3 walk frames for summoned $type",
+                sprites.walkFrameCount(type, isNeutralWave = false) == 3
+            )
         }
         assertNotNull("Missing player castle sprite", sprites.castleSprite(isPlayer = true))
         assertNotNull("Missing rival castle sprite", sprites.castleSprite(isPlayer = false))

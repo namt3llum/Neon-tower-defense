@@ -86,27 +86,37 @@ internal fun DrawScope.drawProjectile25D(proj: ProjectileEntity) {
 
     when (proj.sourceTowerType) {
         TowerType.ARCHER -> {
+            val isVenom = proj.poisonDps > 0f
             val tailLen = unit * (0.044f + tier * 0.005f)
             val tail = Offset(p.x - ux * tailLen, p.y - uy * tailLen)
             val tip = Offset(p.x + ux * unit * 0.010f, p.y + uy * unit * 0.010f)
-            // Crisp wind motion streak behind arrow
+            // Crisp wind motion streak behind arrow (emerald toxin streak for Venomwood Marksman)
+            val streakColor = when {
+                isVenom -> Color(0xFF22C55E)
+                tier >= 4 -> SovereignGoldBright
+                else -> Color.White
+            }
             drawLine(
-                color = (if (tier >= 4) FrostCyan else Color.White).copy(alpha = 0.40f),
+                color = streakColor.copy(alpha = if (isVenom) 0.65f else 0.42f),
                 start = Offset(p.x - ux * tailLen * 1.65f, p.y - uy * tailLen * 1.65f),
                 end = tail,
-                strokeWidth = 2.6f,
+                strokeWidth = if (isVenom) 3.2f else 2.6f,
                 cap = StrokeCap.Round
             )
-            // Fletching feathers (V-shaped white/gold barbs at tail)
+            // Fletching feathers
             val fletchLen = unit * 0.011f
             val fletchSpread = unit * 0.007f
-            val fColor = if (tier >= 4) Color(0xFFBAE6FD) else ParchmentInk
+            val fColor = when {
+                isVenom -> Color(0xFF86EFAC)
+                tier >= 4 -> Color(0xFFFEF08A)
+                else -> ParchmentInk
+            }
             drawLine(fColor, tail, Offset(tail.x - ux * fletchLen + nx * fletchSpread, tail.y - uy * fletchLen + ny * fletchSpread), strokeWidth = 2.0f, cap = StrokeCap.Round)
             drawLine(fColor, tail, Offset(tail.x - ux * fletchLen - nx * fletchSpread, tail.y - uy * fletchLen - ny * fletchSpread), strokeWidth = 2.0f, cap = StrokeCap.Round)
             // Dark-inked hardwood shaft
             drawLine(RenderTokens.InkOutline, tail, p, strokeWidth = 3.8f, cap = StrokeCap.Round)
-            drawLine(if (tier >= 3) SovereignGoldBright else Color(0xFFD6A86E), tail, p, strokeWidth = 2.0f, cap = StrokeCap.Round)
-            // Sharp triangular steel/gold arrowhead
+            drawLine(if (isVenom) Color(0xFF16A34A) else if (tier >= 3) SovereignGoldBright else Color(0xFFD6A86E), tail, p, strokeWidth = 2.0f, cap = StrokeCap.Round)
+            // Sharp triangular arrowhead
             val headW = unit * 0.0085f
             val head = Path().apply {
                 moveTo(tip.x, tip.y)
@@ -115,17 +125,19 @@ internal fun DrawScope.drawProjectile25D(proj: ProjectileEntity) {
                 lineTo(p.x - ux * unit * 0.008f - nx * headW, p.y - uy * unit * 0.008f - ny * headW)
                 close()
             }
-            drawFilledOutlinedPath(head, if (tier >= 4) FrostCyan else Color(0xFFE2E8F0), RenderTokens.InkOutline, 1.4f)
+            drawFilledOutlinedPath(head, if (isVenom) Color(0xFF4ADE80) else if (tier >= 4) SovereignGoldBright else Color(0xFFE2E8F0), RenderTokens.InkOutline, 1.4f)
         }
 
         TowerType.ARCANE -> {
-            val coreR = unit * (0.013f + tier * 0.0018f)
-            val tail = Offset(p.x - ux * unit * 0.046f, p.y - uy * unit * 0.046f)
-            drawLine(ArcaneViolet.copy(alpha = 0.45f), tail, p, strokeWidth = coreR * 1.25f, cap = StrokeCap.Round)
+            val isVoid = tier >= TowerType.MAX_LEVEL && proj.towerBranch == com.example.game.model.TowerBranch.B
+            val boltCol = if (isVoid) Color(0xFFE11D48) else ArcaneViolet
+            val coreR = unit * (0.013f + tier * 0.0018f) * if (isVoid) 1.2f else 1f
+            val tail = Offset(p.x - ux * unit * 0.048f, p.y - uy * unit * 0.048f)
+            drawLine(boltCol.copy(alpha = 0.50f), tail, p, strokeWidth = coreR * 1.30f, cap = StrokeCap.Round)
             drawLine(Color(0xFFF3E8FF).copy(alpha = 0.72f), Offset(p.x - ux * unit * 0.026f, p.y - uy * unit * 0.026f), p, strokeWidth = coreR * 0.55f, cap = StrokeCap.Round)
-            drawCircle(ArcaneViolet.copy(alpha = 0.36f), radius = coreR * 1.55f, center = p)
-            drawOutlinedCircle(p, coreR, ArcaneViolet, RenderTokens.InkOutline, 1.5f)
-            drawCircle(if (tier >= 4) Color(0xFFFEF08A) else Color(0xFFFDF4FF), radius = coreR * 0.54f, center = p)
+            drawCircle(boltCol.copy(alpha = 0.36f), radius = coreR * 1.55f, center = p)
+            drawOutlinedCircle(p, coreR, boltCol, RenderTokens.InkOutline, 1.5f)
+            drawCircle(if (isVoid) Color(0xFF1F0716) else if (tier >= 4) Color(0xFFFEF08A) else Color(0xFFFDF4FF), radius = coreR * 0.54f, center = p)
         }
 
         TowerType.BOMBARD -> {
@@ -148,13 +160,16 @@ internal fun DrawScope.drawProjectile25D(proj: ProjectileEntity) {
         }
 
         TowerType.PYRE -> {
+            val isSolar = tier >= TowerType.MAX_LEVEL && proj.towerBranch == com.example.game.model.TowerBranch.B
             val orbR = unit * (0.014f + tier * 0.0018f)
             val wakeLen = unit * (0.042f + tier * 0.006f)
-            drawLine(PyreFlame.copy(alpha = 0.65f), Offset(p.x - ux * wakeLen, p.y - uy * wakeLen), p, strokeWidth = orbR * 1.25f, cap = StrokeCap.Round)
-            drawLine(PyreEmberGlow.copy(alpha = 0.85f), Offset(p.x - ux * wakeLen * 0.55f, p.y - uy * wakeLen * 0.55f), p, strokeWidth = orbR * 0.62f, cap = StrokeCap.Round)
-            drawCircle(PyreFlame.copy(alpha = 0.38f), radius = orbR * 1.50f, center = p)
-            drawOutlinedCircle(p, orbR, PyreFlame, RenderTokens.InkOutline, 1.5f)
-            drawCircle(PyreEmberGlow, radius = orbR * 0.62f, center = p)
+            val primaryCol = if (isSolar) SovereignGoldBright else PyreFlame
+            val innerCol = if (isSolar) Color(0xFFFFFBEB) else PyreEmberGlow
+            drawLine(primaryCol.copy(alpha = 0.65f), Offset(p.x - ux * wakeLen, p.y - uy * wakeLen), p, strokeWidth = orbR * 1.25f, cap = StrokeCap.Round)
+            drawLine(innerCol.copy(alpha = 0.85f), Offset(p.x - ux * wakeLen * 0.55f, p.y - uy * wakeLen * 0.55f), p, strokeWidth = orbR * 0.62f, cap = StrokeCap.Round)
+            drawCircle(primaryCol.copy(alpha = 0.38f), radius = orbR * 1.50f, center = p)
+            drawOutlinedCircle(p, orbR, primaryCol, RenderTokens.InkOutline, 1.5f)
+            drawCircle(innerCol, radius = orbR * 0.62f, center = p)
             drawCircle(Color(0xFFFFFBEB), radius = orbR * 0.30f, center = p)
         }
 
@@ -199,6 +214,55 @@ internal fun DrawScope.drawVisualEffect25D(effect: VisualEffect, isPlayer: Boole
                     cap = StrokeCap.Round
                 )
             }
+        }
+
+        EffectKind.POISON_SPLASH -> {
+            val radius = unit * effect.radius * (0.55f + t * 1.1f)
+            drawCircle(Color(0xFF22C55E).copy(alpha = alpha * 0.28f), radius = radius, center = p)
+            drawCircle(Color(0xFF4ADE80).copy(alpha = alpha * 0.90f), radius = radius, center = p, style = Stroke(width = 2.4f))
+            for (k in 0 until 5) {
+                val a = (k * 2.0 * PI / 5.0 + t * 0.8).toFloat()
+                val bx = p.x + cos(a) * radius * 0.85f
+                val by = p.y + sin(a) * radius * 0.65f - t * unit * 0.025f
+                drawCircle(Color(0xFF86EFAC).copy(alpha = alpha * 0.85f), radius = (unit * 0.011f).coerceAtLeast(2f), center = Offset(bx, by))
+            }
+        }
+
+        EffectKind.VOID_BEAM -> {
+            val end = effect.secondaryPosition?.let { toPx(it) } ?: return
+            drawLine(Color(0xFFE11D48).copy(alpha = alpha * 0.55f), p, end, strokeWidth = 11f * (1f - t * 0.45f), cap = StrokeCap.Round)
+            drawLine(Color(0xFFF43F5E).copy(alpha = alpha * 0.90f), p, end, strokeWidth = 5.2f * (1f - t * 0.35f), cap = StrokeCap.Round)
+            drawLine(Color(0xFF1F0716).copy(alpha = alpha), p, end, strokeWidth = 2.2f, cap = StrokeCap.Round)
+            val burstR = unit * 0.055f * (0.6f + t * 0.85f)
+            drawCircle(Color(0xFFE11D48).copy(alpha = alpha * 0.45f), radius = burstR, center = end)
+            drawCircle(Color(0xFFFDA4AF).copy(alpha = alpha * 0.92f), radius = burstR * 0.65f, center = end, style = Stroke(width = 2.4f))
+        }
+
+        EffectKind.SOLAR_BEAM -> {
+            val end = effect.secondaryPosition?.let { toPx(it) } ?: return
+            drawLine(SovereignGold.copy(alpha = alpha * 0.50f), p, end, strokeWidth = 12f * (1f - t * 0.45f), cap = StrokeCap.Round)
+            drawLine(SovereignGoldBright.copy(alpha = alpha * 0.92f), p, end, strokeWidth = 5.6f * (1f - t * 0.35f), cap = StrokeCap.Round)
+            drawLine(Color(0xFFFFFBEB).copy(alpha = alpha), p, end, strokeWidth = 2.6f, cap = StrokeCap.Round)
+            val burstR = unit * 0.060f * (0.6f + t * 0.85f)
+            drawCircle(SovereignGoldBright.copy(alpha = alpha * 0.42f), radius = burstR, center = end)
+        }
+
+        EffectKind.SEISMIC_SLAM -> {
+            val expand = 0.25f + 0.75f * t
+            val rx = effect.radius * size.width * expand
+            val ry = effect.radius * size.height * expand
+            drawOval(Color(0xFF78350F).copy(alpha = alpha * 0.28f), Offset(p.x - rx, p.y - ry), Size(rx * 2f, ry * 2f))
+            drawOval(Color(0xFFF59E0B).copy(alpha = alpha * 0.92f), Offset(p.x - rx, p.y - ry), Size(rx * 2f, ry * 2f), style = Stroke(width = 3.8f))
+            drawOval(SovereignGoldBright.copy(alpha = alpha * 0.85f), Offset(p.x - rx * 0.62f, p.y - ry * 0.62f), Size(rx * 1.24f, ry * 1.24f), style = Stroke(width = 2.4f))
+        }
+
+        EffectKind.INFERNO_DEATH_BURST -> {
+            val expand = 0.28f + 0.72f * t
+            val rx = effect.radius * size.width * expand
+            val ry = effect.radius * size.height * expand
+            drawOval(PyreFlame.copy(alpha = alpha * 0.36f), Offset(p.x - rx, p.y - ry), Size(rx * 2f, ry * 2f))
+            drawOval(PyreEmberGlow.copy(alpha = alpha * 0.94f), Offset(p.x - rx, p.y - ry), Size(rx * 2f, ry * 2f), style = Stroke(width = 3.2f))
+            drawCircle(Color(0xFFFFFBEB).copy(alpha = (1f - t * 1.8f).coerceIn(0f, 1f)), radius = min(rx, ry) * 0.42f, center = p)
         }
 
         EffectKind.ARCANE_CHAIN -> {
