@@ -8,7 +8,6 @@ import com.example.game.engine.TacticalAiCommander
 import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.BattleMap
-import com.example.game.model.CommanderPower
 import com.example.game.model.EffectKind
 import com.example.game.model.GameCatalog
 import com.example.game.model.MatchOutcome
@@ -140,20 +139,30 @@ class MatchSimulationTest {
     }
 
     @Test
-    fun incomeTick_paysOutUpdatedPassiveIncome_andTracksTelemetryAndEffect() {
+    fun roundEndPayout_paysOutUpdatedRoundIncome_onlyAtEndOfMonsterRounds() {
         val sim = MatchSimulation()
         var state = sim.createInitialState(AiDifficulty.EASY)
         state = sim.applyCommand(state, MatchCommand.SummonTroop(Side.PLAYER, TroopType.IRON_FOOTMAN))
-        val goldBeforeTick = state.player.gold
+        val goldBeforePrepEnd = state.player.gold
         val expectedIncome = state.player.incomePerTick
 
-        // Advance just past the passive drop interval (8.0s)
-        val stepsPastDrop = (ArenaMapLayout.INCOME_TICK_SECONDS / 0.05f).toInt() + 2
-        repeat(stepsPastDrop) {
+        // Advance past Prep Phase (10.0s) so Round 1 launches — no round has completed yet, so no passive payout
+        val stepsPastPrep = (ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS / 0.05f).toInt() + 2
+        repeat(stepsPastPrep) {
+            state = sim.step(state, 0.05f, opponentController = null)
+        }
+        assertEquals(1, state.currentRound)
+        assertEquals(goldBeforePrepEnd, state.player.gold)
+        assertEquals(0, state.player.totalPassiveGoldEarned)
+
+        // Advance through Round 1 (24.0s) so Round 1 ends and Round 2 launches -> round income pays out
+        val stepsThroughRound1 = (ArenaMapLayout.WAVE_INTERVAL_SECONDS / 0.05f).toInt() + 2
+        repeat(stepsThroughRound1) {
             state = sim.step(state, 0.05f, opponentController = null)
         }
 
-        assertEquals(goldBeforeTick + expectedIncome, state.player.gold)
+        assertEquals(2, state.currentRound)
+        assertEquals(goldBeforePrepEnd + expectedIncome, state.player.gold)
         assertEquals(expectedIncome, state.player.totalPassiveGoldEarned)
         assertTrue(state.player.effects.any { it.kind == EffectKind.INCOME_PAYOUT })
     }
@@ -675,9 +684,9 @@ class MatchSimulationTest {
 
         // 1. Verify realistic eco payback times (>= 95s even for best eco unit) and diminishing ROI for heavy units
         val goblinPaybackSec = (TroopType.GOBLIN_RAIDER.cost.toFloat() / TroopType.GOBLIN_RAIDER.incomeBonus) *
-            ArenaMapLayout.INCOME_TICK_SECONDS
+            ArenaMapLayout.WAVE_INTERVAL_SECONDS
         val ramPaybackSec = (TroopType.SIEGE_RAM.cost.toFloat() / TroopType.SIEGE_RAM.incomeBonus) *
-            ArenaMapLayout.INCOME_TICK_SECONDS
+            ArenaMapLayout.WAVE_INTERVAL_SECONDS
         assertTrue("Goblin eco payback should be >= 95s to prevent runaway compounding", goblinPaybackSec >= 95f)
         assertTrue("Siege Ram payback should be significantly worse than Goblin eco ROI", ramPaybackSec > goblinPaybackSec * 2f)
 
@@ -698,8 +707,8 @@ class MatchSimulationTest {
             state = sim.step(state, 0.05f, opponentController = null)
         }
         assertTrue(
-            "After 2 min of pure Goblin greed, passive drop (${state.player.incomePerTick}g) must stay well under 90g/8s",
-            state.player.incomePerTick in 35..85
+            "After 2 min of pure Goblin greed, round income (${state.player.incomePerTick}g/rd) must stay bounded",
+            state.player.incomePerTick in 100..270
         )
         assertTrue(
             "After 2 min, cumulative passive gold (${state.player.totalPassiveGoldEarned}g) cannot instantly max a Lv.4 Bombard (${TowerType.BOMBARD.totalInvestedAt(4)}g)",
@@ -1018,118 +1027,6 @@ class MatchSimulationTest {
     }
 
     @Test
-    fun commanderPowerOvercharge_boostsTowerFireRateAndEnforcesCooldown() {
-        val sim = MatchSimulation()
-        val base = sim.createInitialState(AiDifficulty.EASY)
-
-        // Place an Archer on plot 2 and a durable tank staying in range
-        val setup = base.copy(
-            waveTimer = 999f,
-            incomeTimer = 999f,
-            player = base.player.copy(
-                towers = mapOf(2 to TowerEntity(slotIndex = 2, type = TowerType.ARCHER, level = 1)),
-                troops = listOf(
-                    TroopEntity(
-                        id = 2001L,
-                        type = TroopType.SIEGE_RAM,
-                        progress = 0.25f,
-                        hp = 5000f,
-                        maxHp = 5000f
-                    )
-                )
-            )
-        )
-
-        var normalState = setup
-        var overchargedState = sim.applyCommand(
-            setup,
-            MatchCommand.ActivatePower(Side.PLAYER, CommanderPower.OVERCHARGE)
-        )
-
-        assertTrue(overchargedState.player.isOvercharged)
-        assertEquals(CommanderPower.OVERCHARGE.durationSeconds, overchargedState.player.overchargeTimer, 0.001f)
-        assertEquals(CommanderPower.OVERCHARGE.cooldownSeconds, overchargedState.player.overchargeCooldown, 0.001f)
-        assertTrue(overchargedState.player.effects.any { it.kind == EffectKind.OVERCHARGE_PULSE })
-
-        // Re-activating immediately while on cooldown must be a no-op
-        val effectCountBefore = overchargedState.player.effects.size
-        val blockedRepeat = sim.applyCommand(
-            overchargedState,
-            MatchCommand.ActivatePower(Side.PLAYER, CommanderPower.OVERCHARGE)
-        )
-        assertEquals(effectCountBefore, blockedRepeat.player.effects.size)
-
-        // Simulate 6.0 seconds (120 * 0.05s) and compare total damage dealt (proportional to shots fired)
-        repeat(120) {
-            normalState = sim.step(normalState, 0.05f, opponentController = null)
-            overchargedState = sim.step(overchargedState, 0.05f, opponentController = null)
-        }
-
-        val normalDamage = normalState.player.towers[2]!!.totalDamageDealt
-        val overchargedDamage = overchargedState.player.towers[2]!!.totalDamageDealt
-        assertTrue(
-            "Overcharged Archer ($overchargedDamage dmg) must deal significantly more damage (~+45%) than normal ($normalDamage dmg)",
-            overchargedDamage >= normalDamage * 1.35f
-        )
-        assertFalse("Overcharge buff should expire after 6.0s", overchargedState.player.isOvercharged)
-        assertEquals(
-            CommanderPower.OVERCHARGE.cooldownSeconds - 6.0f,
-            overchargedState.player.overchargeCooldown,
-            0.1f
-        )
-    }
-
-    @Test
-    fun commanderPowerWarCry_hastensSummonedTroopsOnlyAndEnforcesCooldown() {
-        val sim = MatchSimulation()
-        val base = sim.createInitialState(AiDifficulty.EASY, BattleMap.TWIN_SWITCHBACK)
-
-        val summoned = TroopEntity(id = 3001L, type = TroopType.IRON_FOOTMAN, progress = 0.10f, isNeutralWave = false)
-        val neutral = TroopEntity(id = 3002L, type = TroopType.IRON_FOOTMAN, progress = 0.10f, isNeutralWave = true)
-
-        val ready = base.copy(
-            waveTimer = 999f,
-            incomeTimer = 999f,
-            rival = base.rival.copy(troops = listOf(summoned, neutral))
-        )
-
-        // Player activates WAR_CRY -> Player goes on cooldown, Rival's lane gets frenziedSummonsTimer + WAR_CRY_BURST at spawnGate
-        var afterCry = sim.applyCommand(ready, MatchCommand.ActivatePower(Side.PLAYER, CommanderPower.WAR_CRY))
-        assertEquals(CommanderPower.WAR_CRY.cooldownSeconds, afterCry.player.warCryCooldown, 0.001f)
-        assertTrue(afterCry.rival.isSummonsFrenzied)
-        assertEquals(CommanderPower.WAR_CRY.durationSeconds, afterCry.rival.frenziedSummonsTimer, 0.001f)
-        val burst = afterCry.rival.effects.firstOrNull { it.kind == EffectKind.WAR_CRY_BURST }
-        assertNotNull(burst)
-        assertEquals(ArenaMapLayout.spawnGate(BattleMap.TWIN_SWITCHBACK), burst!!.position)
-
-        // Re-activating while on cooldown must be a no-op
-        val repeatTry = sim.applyCommand(afterCry, MatchCommand.ActivatePower(Side.PLAYER, CommanderPower.WAR_CRY))
-        assertEquals(afterCry.rival.effects.size, repeatTry.rival.effects.size)
-
-        // Step 2.0 seconds (40 * 0.05s) and compare progress delta of summoned vs neutral troop
-        repeat(40) {
-            afterCry = sim.step(afterCry, 0.05f, opponentController = null)
-        }
-        val summonedAfter = afterCry.rival.troops.first { it.id == 3001L }
-        val neutralAfter = afterCry.rival.troops.first { it.id == 3002L }
-        val summonedDelta = summonedAfter.progress - 0.10f
-        val neutralDelta = neutralAfter.progress - 0.10f
-
-        assertEquals(
-            "Summoned troop must move 1.35x faster than neutral wave troop during War Cry",
-            neutralDelta * ArenaMapLayout.WAR_CRY_SPEED_MULTIPLIER,
-            summonedDelta,
-            0.005f
-        )
-
-        // Step another 3.1 seconds (total 5.1s > 5.0s duration) -> frenzy expires
-        repeat(62) {
-            afterCry = sim.step(afterCry, 0.05f, opponentController = null)
-        }
-        assertFalse("War Cry frenzy should expire after 5.0s", afterCry.rival.isSummonsFrenzied)
-    }
-
-    @Test
     fun bossWaveChampions_spawnStrictlyEveryFiveWavesWithScaledHpDoubleBountyAndExtraBreachDamage() {
         // 1. Verify catalog boss schedule: strictly every 5 waves (R5, R10, R15, R20, R25)
         for (r in 1..25) {
@@ -1287,7 +1184,6 @@ class MatchSimulationTest {
                     is MatchCommand.SellTower -> cmd.copy(side = Side.PLAYER)
                     is MatchCommand.CycleTargeting -> cmd.copy(side = Side.PLAYER)
                     is MatchCommand.SummonTroop -> cmd.copy(side = Side.PLAYER)
-                    is MatchCommand.ActivatePower -> cmd.copy(side = Side.PLAYER)
                 }
             }
             for (c in playerCmds) {
@@ -1307,10 +1203,10 @@ class MatchSimulationTest {
     }
 
     @Test
-    fun aiCommander_usesPyreAndCommanderPowersAcrossAllThreeMaps() {
+    fun aiCommander_usesPyreAcrossAllThreeMaps() {
         val sim = MatchSimulation()
 
-        // 1. HARD AI builds Pyre against armored threats when affordable, and activates OVERCHARGE + WAR_CRY
+        // 1. HARD AI builds Pyre against armored threats when affordable
         val base = sim.createInitialState(AiDifficulty.HARD, BattleMap.TWIN_SWITCHBACK)
         val ai = TacticalAiCommander(AiDifficulty.HARD, random = Random(11))
         val pressuredState = base.copy(
@@ -1334,34 +1230,8 @@ class MatchSimulationTest {
             "HARD AI should build PYRE against armored threat when pairing with Archer",
             cmds.any { it is MatchCommand.BuildTower && it.towerType == TowerType.PYRE }
         )
-        assertTrue(
-            "HARD AI should activate OVERCHARGE defensively when threatened",
-            cmds.any { it is MatchCommand.ActivatePower && it.power == CommanderPower.OVERCHARGE }
-        )
-        assertTrue(
-            "HARD AI should activate WAR_CRY offensively when a summoned Rune Golem marches on Player's lane",
-            cmds.any { it is MatchCommand.ActivatePower && it.power == CommanderPower.WAR_CRY }
-        )
 
-        // 2. Also verify WAR_CRY triggers for 3+ summoned Goblins on MEDIUM difficulty
-        val mediumAi = TacticalAiCommander(AiDifficulty.MEDIUM, random = Random(17))
-        val swarmPushState = base.copy(
-            difficulty = AiDifficulty.MEDIUM,
-            player = base.player.copy(
-                troops = listOf(
-                    TroopEntity(id = 5101L, type = TroopType.GOBLIN_RAIDER, progress = 0.15f, isNeutralWave = false),
-                    TroopEntity(id = 5102L, type = TroopType.GOBLIN_RAIDER, progress = 0.25f, isNeutralWave = false),
-                    TroopEntity(id = 5103L, type = TroopType.GOBLIN_RAIDER, progress = 0.35f, isNeutralWave = false)
-                )
-            )
-        )
-        val mediumCmds = mediumAi.decideCommands(swarmPushState, 1.0f)
-        assertTrue(
-            "MEDIUM AI should activate WAR_CRY when 3+ summoned troops march on Player's lane",
-            mediumCmds.any { it is MatchCommand.ActivatePower && it.power == CommanderPower.WAR_CRY }
-        )
-
-        // 3. Run full 30-second live simulation across all 3 BattleMaps with HARD AI
+        // 2. Run full 30-second live simulation across all 3 BattleMaps with HARD AI
         for (map in BattleMap.entries) {
             val mapAi = TacticalAiCommander(AiDifficulty.HARD, random = Random(42))
             var state = sim.createInitialState(AiDifficulty.HARD, map)

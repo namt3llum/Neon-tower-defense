@@ -420,7 +420,6 @@ private fun MatchRecordCard(
     val dateStr = remember(record.playedAtMillis, dateFormatter) {
         dateFormatter.format(Date(record.playedAtMillis))
     }
-    val incomeSeconds = ArenaMapLayout.INCOME_TICK_SECONDS.toInt()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -499,7 +498,7 @@ private fun MatchRecordCard(
                         "HP ${record.playerRemainingHp}/${ArenaMapLayout.STARTING_CASTLE_HP}",
                         RoyalAzure
                     )
-                    RecordChip("Eco +${record.peakIncome}/${incomeSeconds}s", EmeraldEco)
+                    RecordChip("Eco +${record.peakIncome}/rd", EmeraldEco)
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

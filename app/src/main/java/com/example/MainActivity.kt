@@ -137,7 +137,6 @@ private fun BastionDuelApp(viewModel: BastionViewModel) {
             onSellTower = viewModel::sellSelectedTower,
             onCycleTargeting = viewModel::cycleSelectedTowerTargeting,
             onSummonTroop = viewModel::summonTroop,
-            onActivatePower = viewModel::activatePower,
             onToggleSpeed = viewModel::toggleSpeed,
             onSetPaused = viewModel::setPaused,
             onRestart = viewModel::restartMatch,

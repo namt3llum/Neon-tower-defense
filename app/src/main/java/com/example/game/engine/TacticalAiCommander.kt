@@ -4,7 +4,6 @@ import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.BattleMap
 import com.example.game.model.BattleState
-import com.example.game.model.CommanderPower
 import com.example.game.model.Side
 import com.example.game.model.TargetingMode
 import com.example.game.model.TowerEntity
@@ -13,11 +12,11 @@ import com.example.game.model.TroopType
 import kotlin.random.Random
 
 /**
- * Tactical AI commander with three distinct personalities (Squire, Knight, Warlord).
+ * Tactical AI commander with four distinct personalities (Squire, Knight, Warlord, Sovereign).
  * Evaluates incoming lane danger with type-weighted tower power, counter-builds against armor/swarms
- * (including Pyre Spire armor-melt synergy), activates Overcharge and War Cry Commander Powers,
- * adjusts targeting modes across all 3 maps, respects round-based troop unlocks, upgrades choke points,
- * and invests surplus gold into Eco troops or coordinated Siege pushes.
+ * (including Pyre Spire armor-melt synergy), adjusts targeting modes across all 3 maps, respects
+ * round-based troop unlocks, upgrades choke points, and invests surplus gold into Eco troops or
+ * coordinated Siege pushes.
  */
 class TacticalAiCommander(
     private val difficulty: AiDifficulty,
@@ -76,30 +75,6 @@ class TacticalAiCommander(
         val needsDefense = projectedTowers.isEmpty() ||
             (incomingHp > towerPower * 0.72f) ||
             (castleUrgent && projectedTowers.size < 5)
-
-        // Commander Powers on MEDIUM/HARD: Overcharge defensively, War Cry offensively
-        if (difficulty != AiDifficulty.EASY) {
-            if (ai.overchargeCooldown <= 0f &&
-                projectedTowers.isNotEmpty() &&
-                ai.troops.isNotEmpty() &&
-                (incomingHp > towerPower * 0.85f || castleUrgent)
-            ) {
-                commands.add(MatchCommand.ActivatePower(Side.RIVAL, CommanderPower.OVERCHARGE))
-            }
-
-            if (ai.warCryCooldown <= 0f && !player.isSummonsFrenzied) {
-                val rivalSummonsOnPlayerLane = player.troops.filter { !it.isNeutralWave }
-                val hasStrongPush = rivalSummonsOnPlayerLane.size >= 3 ||
-                    rivalSummonsOnPlayerLane.any {
-                        it.type == TroopType.RUNE_GOLEM ||
-                            it.type == TroopType.SIEGE_RAM ||
-                            it.type == TroopType.IRON_BEHEMOTH
-                    }
-                if (hasStrongPush) {
-                    commands.add(MatchCommand.ActivatePower(Side.RIVAL, CommanderPower.WAR_CRY))
-                }
-            }
-        }
 
         // Free tactical targeting tweak on MEDIUM/HARD when countering armored/boss or fast waves
         if (difficulty != AiDifficulty.EASY && projectedTowers.isNotEmpty()) {
@@ -167,7 +142,7 @@ class TacticalAiCommander(
         }
 
         // 3. Hard & Sovereign AI occasionally bank gold for a Siege Ram / Obsidian Behemoth push if unlocked and stable
-        val heavyFinisher = if (TroopType.IRON_BEHEMOTH.isUnlocked(state.currentRound) && ai.incomePerTick >= 90) {
+        val heavyFinisher = if (TroopType.IRON_BEHEMOTH.isUnlocked(state.currentRound) && ai.incomePerTick >= 270) {
             TroopType.IRON_BEHEMOTH
         } else {
             TroopType.SIEGE_RAM
@@ -179,7 +154,7 @@ class TacticalAiCommander(
             actionsUsed < maxActions
         ) {
             val rushChance = if (difficulty == AiDifficulty.SOVEREIGN) 0.28f else 0.22f
-            if (!rushReserveMode && ai.incomePerTick >= 40 && random.nextFloat() < rushChance) {
+            if (!rushReserveMode && ai.incomePerTick >= 120 && random.nextFloat() < rushChance) {
                 rushReserveMode = true
             }
             if (rushReserveMode) {

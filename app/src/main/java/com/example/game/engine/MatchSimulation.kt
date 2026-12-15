@@ -4,7 +4,6 @@ import com.example.game.model.AiDifficulty
 import com.example.game.model.ArenaMapLayout
 import com.example.game.model.BattleMap
 import com.example.game.model.BattleState
-import com.example.game.model.CommanderPower
 import com.example.game.model.EffectKind
 import com.example.game.model.GameCatalog
 import com.example.game.model.KingdomState
@@ -27,9 +26,9 @@ import kotlin.math.min
 
 /**
  * Pure, stateless, deterministic 1v1 tower defense simulation engine.
- * Handles dual-arena combat across 3 symmetrical battlefields, passive Eco income drop ticks,
+ * Handles dual-arena combat across 3 symmetrical battlefields, end-of-round Eco income payouts,
  * standard round waves with Boss Champions, additional summoned attackers via clean spawn queues,
- * active Commander Powers, armor/burn/armor-melt/chain/frost/chill-synergy/splash tower mechanics,
+ * armor/burn/armor-melt/chain/frost/chill-synergy/splash tower mechanics,
  * tower damage telemetry, and command validation.
  */
 class MatchSimulation {
@@ -51,7 +50,6 @@ class MatchSimulation {
                 baseIncomePerTick = difficulty.startingIncome
             ),
             elapsedSeconds = 0f,
-            incomeTimer = ArenaMapLayout.INCOME_TICK_SECONDS,
             waveTimer = ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS,
             currentRound = 0,
             nextWaveSpec = GameCatalog.roundWaveSpec(1),
@@ -174,65 +172,12 @@ class MatchSimulation {
             }
 
             is MatchCommand.SummonTroop -> handleSummonTroop(state, command, ::allocId)
-
-            is MatchCommand.ActivatePower -> handleActivatePower(state, command, ::allocId)
         }
 
         return if (idCursor != updatedState.nextEntityId) {
             updatedState.copy(nextEntityId = idCursor)
         } else {
             updatedState
-        }
-    }
-
-    private fun handleActivatePower(
-        state: BattleState,
-        command: MatchCommand.ActivatePower,
-        allocId: () -> Long
-    ): BattleState {
-        val sender = if (command.side == Side.PLAYER) state.player else state.rival
-        val target = if (command.side == Side.PLAYER) state.rival else state.player
-
-        return when (command.power) {
-            CommanderPower.OVERCHARGE -> {
-                if (sender.overchargeCooldown > 0f) return state
-                val updatedSender = sender.copy(
-                    overchargeTimer = CommanderPower.OVERCHARGE.durationSeconds,
-                    overchargeCooldown = CommanderPower.OVERCHARGE.cooldownSeconds,
-                    effects = sender.effects + VisualEffect(
-                        id = allocId(),
-                        kind = EffectKind.OVERCHARGE_PULSE,
-                        position = ArenaMapLayout.castleGate(state.map),
-                        radius = 0.28f,
-                        label = "OVERCHARGE!",
-                        duration = 0.85f
-                    )
-                )
-                updateKingdom(state, command.side) { updatedSender }
-            }
-
-            CommanderPower.WAR_CRY -> {
-                if (sender.warCryCooldown > 0f) return state
-                val updatedSender = sender.copy(
-                    warCryCooldown = CommanderPower.WAR_CRY.cooldownSeconds
-                )
-                val updatedTarget = target.copy(
-                    frenziedSummonsTimer = CommanderPower.WAR_CRY.durationSeconds,
-                    effects = target.effects + VisualEffect(
-                        id = allocId(),
-                        kind = EffectKind.WAR_CRY_BURST,
-                        position = ArenaMapLayout.spawnGate(state.map),
-                        radius = 0.24f,
-                        label = "WAR CRY!",
-                        duration = 0.85f
-                    )
-                )
-                if (command.side == Side.PLAYER) {
-                    state.copy(player = updatedSender, rival = updatedTarget)
-                } else {
-                    state.copy(rival = updatedSender, player = updatedTarget)
-                }
-            }
         }
     }
 
@@ -348,29 +293,29 @@ class MatchSimulation {
             waveAlertTimer = (state.waveAlertTimer - dt).coerceAtLeast(0f)
         )
 
-        // 1. Passive income drop interval tick
-        var nextIncomeTimer = current.incomeTimer - dt
-        if (nextIncomeTimer <= 0f) {
-            nextIncomeTimer += ArenaMapLayout.INCOME_TICK_SECONDS
-            current = current.copy(
-                player = applyIncomePayout(current.player, current.map, ::allocId),
-                rival = applyIncomePayout(current.rival, current.map, ::allocId),
-                incomeTimer = nextIncomeTimer
-            )
-        } else {
-            current = current.copy(incomeTimer = nextIncomeTimer)
-        }
-
-        // 2. Standard mirrored round waves (prep delay 8s, then every 20s)
+        // 1. Standard mirrored round waves (prep delay 10s, then every 24s).
+        // Passive round income is rewarded to both kingdoms at the end of each completed monster round.
         var nextWaveTimer = current.waveTimer - dt
         if (nextWaveTimer <= 0f) {
             nextWaveTimer += ArenaMapLayout.WAVE_INTERVAL_SECONDS
-            val launchedRound = current.currentRound + 1
+            val completedRound = current.currentRound
+            val launchedRound = completedRound + 1
             val waveSpec = GameCatalog.roundWaveSpec(launchedRound)
             val upcomingSpec = GameCatalog.roundWaveSpec(launchedRound + 1)
 
-            val nextPlayerWithWave = enqueueRoundWave(current.player, waveSpec, ::allocId)
-            val nextRivalWithWave = enqueueRoundWave(current.rival, waveSpec, ::allocId)
+            val playerAfterPayout = if (completedRound >= 1) {
+                applyIncomePayout(current.player, current.map, ::allocId)
+            } else {
+                current.player
+            }
+            val rivalAfterPayout = if (completedRound >= 1) {
+                applyIncomePayout(current.rival, current.map, ::allocId)
+            } else {
+                current.rival
+            }
+
+            val nextPlayerWithWave = enqueueRoundWave(playerAfterPayout, waveSpec, ::allocId)
+            val nextRivalWithWave = enqueueRoundWave(rivalAfterPayout, waveSpec, ::allocId)
 
             current = current.copy(
                 player = nextPlayerWithWave,
@@ -531,21 +476,6 @@ class MatchSimulation {
             .mapValues { (_, cd) -> (cd - dt).coerceAtLeast(0f) }
             .filterValues { it > 0f }
 
-        // Active Commander Power multipliers for this step
-        val overchargeFrac = if (kingdom.overchargeTimer > 0f) {
-            (kingdom.overchargeTimer / dt).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val towerCooldownDt = dt * (1f + (ArenaMapLayout.OVERCHARGE_SPEED_MULTIPLIER - 1f) * overchargeFrac)
-
-        val frenzyFrac = if (kingdom.frenziedSummonsTimer > 0f) {
-            (kingdom.frenziedSummonsTimer / dt).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val summonHasteMultiplier = 1f + (ArenaMapLayout.WAR_CRY_SPEED_MULTIPLIER - 1f) * frenzyFrac
-
         var unclampedCastleHp = kingdom.castleHp
         var castleHitFlash = (kingdom.castleHitFlash - dt * 2.5f).coerceAtLeast(0f)
         val incomeFlash = (kingdom.incomeFlash - dt * 1.8f).coerceAtLeast(0f)
@@ -561,9 +491,8 @@ class MatchSimulation {
             if (nextDelay <= 0f) {
                 val bossScale = if (pending.isBoss) ArenaMapLayout.BOSS_HP_MULTIPLIER else 1f
                 val scaledHp = pending.troopType.maxHp * pending.hpMultiplier * bossScale
-                val spawnHaste = if (!pending.isNeutralWave) summonHasteMultiplier else 1f
                 val initialProgress =
-                    (-nextDelay * pending.troopType.speed * mapSpeedScale * spawnHaste).coerceIn(0f, 0.04f)
+                    (-nextDelay * pending.troopType.speed * mapSpeedScale).coerceIn(0f, 0.04f)
                 newlySpawnedTroops.add(
                     TroopEntity(
                         id = allocId(),
@@ -589,8 +518,7 @@ class MatchSimulation {
             val isStunnedNow = troop.stunTimer > 0f
             val nextBrittleTimer = (troop.brittleTimer - dt).coerceAtLeast(0f)
             val nextBrittleMult = if (nextBrittleTimer > 0f) troop.brittleMultiplier else 1f
-            val haste = if (!troop.isNeutralWave) summonHasteMultiplier else 1f
-            val moveScale = if (isStunnedNow) 0f else effectiveSlow * haste
+            val moveScale = if (isStunnedNow) 0f else effectiveSlow
             val nextProgress = troop.progress + (troop.type.speed * mapSpeedScale * moveScale * dt)
             val nextHitFlash = (troop.hitFlashTimer - dt * 4f).coerceAtLeast(0f)
 
@@ -1183,7 +1111,7 @@ class MatchSimulation {
             if (slotIdx !in mapPlots.indices) continue
             val plotPos = mapPlots[slotIdx]
             val wasCoolingDown = tower.cooldownRemaining > 0f
-            val rawNextCd = tower.cooldownRemaining - towerCooldownDt
+            val rawNextCd = tower.cooldownRemaining - dt
             val clampedNextCd = rawNextCd.coerceAtLeast(0f)
             val nextPulse = (tower.firePulse - dt * 4.5f).coerceAtLeast(0f)
             val nextUpgradeFlash = (tower.upgradeFlash - dt * 1.6f).coerceAtLeast(0f)
@@ -1242,7 +1170,7 @@ class MatchSimulation {
                         pulseCounter = nextPulseCount
                     )
                 } else {
-                    val target = selectTarget(inRange, tower.targetingMode, kingdom.isSummonsFrenzied)
+                    val target = selectTarget(inRange, tower.targetingMode)
                     val targetPos = target.position(map)
                     val angle = atan2(targetPos.y - plotPos.y, targetPos.x - plotPos.x)
                     val projSpeed = when (tower.type) {
@@ -1308,7 +1236,7 @@ class MatchSimulation {
                         for (boltIdx in 0 until extraBolts) {
                             val remainingTargets = inRange.filter { it.id !in chosenIds }
                             val extraTarget = if (remainingTargets.isNotEmpty()) {
-                                selectTarget(remainingTargets, tower.targetingMode, kingdom.isSummonsFrenzied).also {
+                                selectTarget(remainingTargets, tower.targetingMode).also {
                                     chosenIds.add(it.id)
                                 }
                             } else {
@@ -1375,12 +1303,6 @@ class MatchSimulation {
             }
         }
 
-        // Tick Commander Power durations and cooldowns
-        val nextOverchargeTimer = (kingdom.overchargeTimer - dt).coerceAtLeast(0f)
-        val nextOverchargeCooldown = (kingdom.overchargeCooldown - dt).coerceAtLeast(0f)
-        val nextWarCryCooldown = (kingdom.warCryCooldown - dt).coerceAtLeast(0f)
-        val nextFrenziedSummonsTimer = (kingdom.frenziedSummonsTimer - dt).coerceAtLeast(0f)
-
         // Preserve stable ordering by progress so front-most troops draw cleanly on top
         val finalTroops = troopMap.values.sortedBy { it.progress }
 
@@ -1397,11 +1319,7 @@ class MatchSimulation {
                 effects = effects,
                 troopCooldowns = nextCooldowns,
                 totalBountyGoldEarned = totalBountyGold,
-                totalTroopsKilled = totalTroopsKilled,
-                overchargeTimer = nextOverchargeTimer,
-                overchargeCooldown = nextOverchargeCooldown,
-                warCryCooldown = nextWarCryCooldown,
-                frenziedSummonsTimer = nextFrenziedSummonsTimer
+                totalTroopsKilled = totalTroopsKilled
             ),
             unclampedCastleHp = unclampedCastleHp
         )
@@ -1409,20 +1327,12 @@ class MatchSimulation {
 
     private fun selectTarget(
         candidates: List<TroopEntity>,
-        mode: TargetingMode,
-        isSummonsFrenzied: Boolean
+        mode: TargetingMode
     ): TroopEntity {
         return when (mode) {
             TargetingMode.FIRST -> candidates.maxBy { it.progress }
             TargetingMode.STRONGEST -> candidates.maxBy { it.hp }
-            TargetingMode.FASTEST -> candidates.maxBy {
-                val haste = if (isSummonsFrenzied && !it.isNeutralWave) {
-                    ArenaMapLayout.WAR_CRY_SPEED_MULTIPLIER
-                } else {
-                    1f
-                }
-                it.type.speed * it.slowFactor * haste
-            }
+            TargetingMode.FASTEST -> candidates.maxBy { it.type.speed * it.slowFactor }
         }
     }
 

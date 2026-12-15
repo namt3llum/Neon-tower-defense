@@ -30,29 +30,6 @@ enum class BattleMap(
     )
 }
 
-enum class CommanderPower(
-    val title: String,
-    val shortLabel: String,
-    val cooldownSeconds: Float,
-    val durationSeconds: Float,
-    val summary: String
-) {
-    OVERCHARGE(
-        title = "Overcharge",
-        shortLabel = "Overcharge",
-        cooldownSeconds = 35f,
-        durationSeconds = 6.0f,
-        summary = "+45% tower attack speed for 6s"
-    ),
-    WAR_CRY(
-        title = "War Cry",
-        shortLabel = "War Cry",
-        cooldownSeconds = 38f,
-        durationSeconds = 5.0f,
-        summary = "+35% speed for your summoned troops for 5s"
-    )
-}
-
 enum class TargetingMode(val label: String) {
     FIRST("First"),
     STRONGEST("Strongest"),
@@ -481,9 +458,9 @@ enum class TroopType(
         title = "Goblin Raider",
         shortName = "Goblin",
         roleTag = "Eco Swarm",
-        description = "Cheap, nimble skirmisher with the best passive-income payback for steady eco scaling.",
+        description = "Cheap, nimble skirmisher with the best round-income payback for steady eco scaling.",
         cost = 25,
-        incomeBonus = 2,
+        incomeBonus = 6,
         maxHp = 48f,
         speed = 0.088f,
         armor = 0f,
@@ -499,7 +476,7 @@ enum class TroopType(
         roleTag = "Balanced • Armored",
         description = "Disciplined vanguard soldier with iron buckler that pairs steady eco with early lane pressure.",
         cost = 55,
-        incomeBonus = 4,
+        incomeBonus = 12,
         maxHp = 110f,
         speed = 0.064f,
         armor = 4f,
@@ -515,7 +492,7 @@ enum class TroopType(
         roleTag = "High Speed",
         description = "Blistering cavalry scout that punishes greedy defenses; moderate eco return for high leak threat.",
         cost = 95,
-        incomeBonus = 6,
+        incomeBonus = 18,
         maxHp = 130f,
         speed = 0.112f,
         armor = 2f,
@@ -531,7 +508,7 @@ enum class TroopType(
         roleTag = "Healer • Aura",
         description = "Armored war-priest that pulses radiant healing every 2.4s to mend nearby allied troops and sustain siege pushes.",
         cost = 135,
-        incomeBonus = 7,
+        incomeBonus = 21,
         maxHp = 240f,
         speed = 0.056f,
         armor = 4f,
@@ -550,7 +527,7 @@ enum class TroopType(
         roleTag = "Heavy Armor",
         description = "Ancient stone colossus resistant to arrows and shells. Heavy frontline tank that absorbs massive fire.",
         cost = 165,
-        incomeBonus = 8,
+        incomeBonus = 24,
         maxHp = 360f,
         speed = 0.046f,
         armor = 10f,
@@ -566,9 +543,9 @@ enum class TroopType(
         roleTag = "Castle Breaker",
         description = "Armored siege engine that absorbs heavy punishment and deals 4 castle damage. Pair with Battle Clerics to breach bastions.",
         cost = 280,
-        incomeBonus = 11,
+        incomeBonus = 33,
         maxHp = 740f,
-        speed = 0.038f,
+        speed = 0.041f,
         armor = 12f,
         killBounty = 36,
         castleDamage = 4,
@@ -582,9 +559,9 @@ enum class TroopType(
         roleTag = "Titan • Finisher",
         description = "Colossal late-game dreadnought with 1,500 base HP and 15 armor that shatters maxed defenses and deals 5 gate damage.",
         cost = 460,
-        incomeBonus = 15,
+        incomeBonus = 45,
         maxHp = 1500f,
-        speed = 0.032f,
+        speed = 0.035f,
         armor = 15f,
         killBounty = 60,
         castleDamage = 5,
@@ -910,8 +887,8 @@ enum class AiDifficulty(
         avatarRes = R.drawable.img_commander_squire_1796778058910,
         decisionIntervalSeconds = 2.6f,
         ecoPreference = 0.42f,
-        startingGold = 105,
-        startingIncome = 11,
+        startingGold = 120,
+        startingIncome = 36,
         upgradeThreshold = 0.25f
     ),
     MEDIUM(
@@ -922,32 +899,32 @@ enum class AiDifficulty(
         avatarRes = R.drawable.img_commander_knight_1796778059540,
         decisionIntervalSeconds = 1.65f,
         ecoPreference = 0.56f,
-        startingGold = 115,
-        startingIncome = 12,
+        startingGold = 130,
+        startingIncome = 40,
         upgradeThreshold = 0.48f
     ),
     HARD(
         tierLabel = "Warlord",
         commanderName = "Warlord Malakor",
         commanderTitle = "Sovereign of the Iron Spire",
-        strategySummary = "Aggressively scales passive income, pairs Frost with Bombard, and launches Siege Ram pushes.",
+        strategySummary = "Aggressively scales round income, pairs Frost with Bombard, and launches Siege Ram pushes.",
         avatarRes = R.drawable.img_commander_warlord_1796778060416,
         decisionIntervalSeconds = 1.05f,
         ecoPreference = 0.68f,
-        startingGold = 130,
-        startingIncome = 14,
+        startingGold = 145,
+        startingIncome = 46,
         upgradeThreshold = 0.65f
     ),
     SOVEREIGN(
         tierLabel = "Sovereign",
         commanderName = "Emperor Vaelen",
         commanderTitle = "Grand Architect of the Obsidian Throne",
-        strategySummary = "Apex grandmaster combining Frost, Pyre armor-melt, Lv.4 upgrades, and War Cry Siege Ram pushes.",
+        strategySummary = "Apex grandmaster combining Frost, Pyre armor-melt, Lv.4 upgrades, and Siege Ram & Titan pushes.",
         avatarRes = R.drawable.img_commander_warlord_1796778060416,
         decisionIntervalSeconds = 0.78f,
         ecoPreference = 0.74f,
-        startingGold = 145,
-        startingIncome = 16,
+        startingGold = 160,
+        startingIncome = 52,
         upgradeThreshold = 0.75f
     )
 }

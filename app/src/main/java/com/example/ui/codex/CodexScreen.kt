@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.game.model.ArenaMapLayout
-import com.example.game.model.CommanderPower
 import com.example.game.model.GameCatalog
 import com.example.game.model.TowerType
 import com.example.game.model.TroopType
@@ -189,17 +188,16 @@ fun CodexScreen(
                             )
                         }
                         item(key = "rules_summons") {
-                            val ecoSec = ArenaMapLayout.INCOME_TICK_SECONDS.toInt()
                             RuleCodexCard(
                                 icon = Icons.AutoMirrored.Filled.TrendingUp,
                                 accent = CrimsonBanner,
                                 title = "Additional Summoned Attackers",
-                                subtitle = "Offense Fuels Passive Income",
-                                description = "Spend gold anytime to send extra attackers onto your rival's lane. Light units (Goblin, Footman) offer the best eco ROI, Battle Clerics heal nearby allies, and heavy siege titans (Golem, Siege Ram, Obsidian Behemoth) shatter maxed defenses. Passive drops pay every ${ecoSec}s (base +${ArenaMapLayout.STARTING_INCOME}g up to ${ArenaMapLayout.MAX_PASSIVE_INCOME}g cap), and summon cooldowns accelerate in later rounds.",
+                                subtitle = "Offense Fuels Round Income",
+                                description = "Spend gold anytime to send extra attackers onto your rival's lane. Light units (Goblin, Footman) offer the best eco ROI, Battle Clerics heal nearby allies, and heavy siege titans (Golem, Siege Ram, Obsidian Behemoth) shatter maxed defenses. Round income pays out at the end of every monster round (base +${ArenaMapLayout.STARTING_INCOME}g up to ${ArenaMapLayout.MAX_PASSIVE_INCOME}g cap), and summon cooldowns accelerate in later rounds.",
                                 badges = listOf(
                                     "UNLOCKS" to "R1–R10",
-                                    "PASSIVE DROP" to "Every ${ecoSec}s",
-                                    "ECO CAP" to "${ArenaMapLayout.MAX_PASSIVE_INCOME}g"
+                                    "PAYOUT" to "End of Round",
+                                    "ECO CAP" to "${ArenaMapLayout.MAX_PASSIVE_INCOME}g/rd"
                                 )
                             )
                         }
@@ -233,23 +231,17 @@ fun CodexScreen(
                             )
                         }
                         item(key = "rules_powers_bosses") {
-                            val overchargePct = ((ArenaMapLayout.OVERCHARGE_SPEED_MULTIPLIER - 1f) * 100).toInt()
-                            val overchargeDur = CommanderPower.OVERCHARGE.durationSeconds.toInt()
-                            val overchargeCd = CommanderPower.OVERCHARGE.cooldownSeconds.toInt()
-                            val warCryPct = ((ArenaMapLayout.WAR_CRY_SPEED_MULTIPLIER - 1f) * 100).toInt()
-                            val warCryDur = CommanderPower.WAR_CRY.durationSeconds.toInt()
-                            val warCryCd = CommanderPower.WAR_CRY.cooldownSeconds.toInt()
                             val shredMin = TowerType.PYRE.armorShredAt(1).toInt()
                             val shredMax = TowerType.PYRE.armorShredAt(TowerType.MAX_LEVEL).toInt()
                             RuleCodexCard(
                                 icon = Icons.Filled.Whatshot,
                                 accent = PyreFlame,
-                                title = "Commander Powers & Boss Waves",
-                                subtitle = "Active Abilities, Armor Melt & Champions",
-                                description = "Trigger Overcharge (+${overchargePct}% tower fire rate for ${overchargeDur}s, ${overchargeCd}s CD) to repel heavy pushes, or War Cry (+${warCryPct}% speed for your summoned troops for ${warCryDur}s, ${warCryCd}s CD) to overwhelm your rival. Pyre Armor Melt strips -${shredMin} to -${shredMax} armor while burning targets so Archers and Bombards shred tanks. Crowned Boss Champions march every 5 waves (R5, R10, R15, R20…) with ${"%.2f".format(ArenaMapLayout.BOSS_HP_MULTIPLIER)}x HP, 2x kill bounty, and +1 gate damage.",
+                                title = "Armor Melt & Boss Waves",
+                                subtitle = "Pyre Shredding & Crowned Champions",
+                                description = "Pyre Spires ignite clusters and melt -${shredMin} to -${shredMax} armor while burning targets so Archers and Bombards shred heavy tanks. Crowned Boss Champions march every 5 waves (R5, R10, R15, R20…) with ${"%.2f".format(ArenaMapLayout.BOSS_HP_MULTIPLIER)}x HP, 2x kill bounty, and +1 gate damage.",
                                 badges = listOf(
-                                    "OVERCHARGE" to "+${overchargePct}% / ${overchargeDur}s",
-                                    "WAR CRY" to "+${warCryPct}% / ${warCryDur}s",
+                                    "ARMOR MELT" to "-$shredMin to -$shredMax",
+                                    "BOSS HP" to "${"%.2f".format(ArenaMapLayout.BOSS_HP_MULTIPLIER)}x",
                                     "BOSSES" to "Every 5 Waves"
                                 )
                             )
@@ -527,7 +519,6 @@ private fun TowerCodexCard(tower: TowerType) {
 private fun TroopCodexCard(troop: TroopType) {
     val tint = troop.tintColor()
     val ecoRoi = troop.cost.toFloat() / troop.incomeBonus.coerceAtLeast(1)
-    val ecoIntervalSec = ArenaMapLayout.INCOME_TICK_SECONDS.toInt()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -586,7 +577,7 @@ private fun TroopCodexCard(troop: TroopType) {
                         color = SovereignGoldBright
                     )
                     Text(
-                        text = "+${troop.incomeBonus}/${ecoIntervalSec}s",
+                        text = "+${troop.incomeBonus}/rd",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = EmeraldEco
                     )

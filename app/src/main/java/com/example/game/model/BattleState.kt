@@ -13,11 +13,10 @@ data class Vec2(val x: Float, val y: Float) {
  */
 object ArenaMapLayout {
     const val STARTING_CASTLE_HP = 35
-    const val PLAYER_STARTING_GOLD = 115
-    const val PLAYER_STARTING_INCOME = 12
+    const val PLAYER_STARTING_GOLD = 130
+    const val PLAYER_STARTING_INCOME = 40
     const val STARTING_INCOME = PLAYER_STARTING_INCOME
-    const val MAX_PASSIVE_INCOME = 320
-    const val INCOME_TICK_SECONDS = 8.0f
+    const val MAX_PASSIVE_INCOME = 960
     const val SELL_REFUND_RATE = 0.65f
     const val SELL_REFUND_PERCENT = 65
     const val INITIAL_WAVE_DELAY_SECONDS = 10.0f
@@ -25,9 +24,7 @@ object ArenaMapLayout {
     const val NEUTRAL_WAVE_SECONDS = WAVE_INTERVAL_SECONDS
     const val SUMMON_MIN_SPAWN_SPACING_SECONDS = 0.35f
     const val CHILL_SYNERGY_MULTIPLIER = 1.20f
-    const val OVERCHARGE_SPEED_MULTIPLIER = 1.45f
-    const val WAR_CRY_SPEED_MULTIPLIER = 1.35f
-    const val BOSS_HP_MULTIPLIER = 1.65f
+    const val BOSS_HP_MULTIPLIER = 1.55f
     const val MAX_TOWER_PLOTS = 8
 
     /** Summoned troops pour out of the gate faster in later rounds (0.35s early down to 0.15s late). */
@@ -302,8 +299,6 @@ enum class EffectKind {
     INFERNO_DEATH_BURST,
     SOLAR_BEAM,
     HEAL_PULSE,
-    OVERCHARGE_PULSE,
-    WAR_CRY_BURST,
     DEATH_BURST,
     TOWER_UPGRADE,
     GOLD_BOUNTY,
@@ -347,11 +342,7 @@ data class KingdomState(
     val totalPassiveGoldEarned: Int = 0,
     val totalBountyGoldEarned: Int = 0,
     val totalTroopsKilled: Int = 0,
-    val peakIncome: Int = baseIncomePerTick + summonedIncomeBonus,
-    val overchargeTimer: Float = 0f,
-    val overchargeCooldown: Float = 0f,
-    val warCryCooldown: Float = 0f,
-    val frenziedSummonsTimer: Float = 0f
+    val peakIncome: Int = baseIncomePerTick + summonedIncomeBonus
 ) {
     val incomePerTick: Int get() = (baseIncomePerTick + summonedIncomeBonus).coerceAtMost(ArenaMapLayout.MAX_PASSIVE_INCOME)
     val isAtMaxIncome: Boolean get() = incomePerTick >= ArenaMapLayout.MAX_PASSIVE_INCOME
@@ -359,15 +350,6 @@ data class KingdomState(
     val activeSummonedCount: Int get() = troops.count { !it.isNeutralWave }
     val queuedStandardWaveCount: Int get() = pendingSpawns.count { it.isNeutralWave }
     val queuedSummonedCount: Int get() = pendingSpawns.count { !it.isNeutralWave }
-    val isOvercharged: Boolean get() = overchargeTimer > 0f
-    val isSummonsFrenzied: Boolean get() = frenziedSummonsTimer > 0f
-
-    fun powerCooldownRemaining(power: CommanderPower): Float = when (power) {
-        CommanderPower.OVERCHARGE -> overchargeCooldown
-        CommanderPower.WAR_CRY -> warCryCooldown
-    }
-
-    fun isPowerReady(power: CommanderPower): Boolean = powerCooldownRemaining(power) <= 0f
 }
 
 enum class MatchOutcome {
@@ -401,6 +383,8 @@ data class MatchSummary(
  * Round semantics:
  * - [currentRound] starts at `0` during the initial prep countdown ([ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS]),
  *   then increments to `1`, `2`, ... each time that round's standard wave launches.
+ * - Passive round income ([KingdomState.incomePerTick]) is rewarded to both kingdoms at the end of each
+ *   completed monster round (when [waveTimer] hits `0` for `currentRound >= 1`).
  * - [nextWaveSpec] always describes the upcoming round (`currentRound + 1`) that will spawn when [waveTimer] hits `0`.
  * - [waveNumber] is a 1-indexed compatibility alias equal to `maxOf(1, currentRound)`.
  */
@@ -409,7 +393,6 @@ data class BattleState(
     val player: KingdomState,
     val rival: KingdomState,
     val elapsedSeconds: Float = 0f,
-    val incomeTimer: Float = ArenaMapLayout.INCOME_TICK_SECONDS,
     val waveTimer: Float = ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS,
     val currentRound: Int = 0,
     val nextWaveSpec: RoundWaveSpec = GameCatalog.roundWaveSpec(1),
@@ -426,6 +409,13 @@ data class BattleState(
     val isFinished: Boolean get() = matchSummary != null
     val waveNumber: Int get() = maxOf(1, currentRound)
     val isPrepPhase: Boolean get() = currentRound == 0
-    val incomeProgress: Float
-        get() = (1f - (incomeTimer / ArenaMapLayout.INCOME_TICK_SECONDS)).coerceIn(0f, 1f)
+    val roundProgress: Float
+        get() {
+            val duration = if (isPrepPhase) {
+                ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS
+            } else {
+                ArenaMapLayout.WAVE_INTERVAL_SECONDS
+            }
+            return (1f - (waveTimer / duration)).coerceIn(0f, 1f)
+        }
 }

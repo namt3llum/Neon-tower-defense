@@ -18,7 +18,6 @@ import com.example.game.engine.TacticalAiCommander
 import com.example.game.model.AiDifficulty
 import com.example.game.model.BattleMap
 import com.example.game.model.BattleState
-import com.example.game.model.CommanderPower
 import com.example.game.model.EffectKind
 import com.example.game.model.GameCatalog
 import com.example.game.model.MatchOutcome
@@ -152,27 +151,6 @@ class BastionViewModel(
         }
         if (toggled) {
             audio.playSfx(SoundEffect.UI_CLICK)
-        }
-    }
-
-    fun activatePower(power: CommanderPower) {
-        var activated = false
-        _battleState.update { state ->
-            activated = false
-            if (state == null || state.isFinished || state.isPaused) return@update state
-            val wasReady = state.player.isPowerReady(power)
-            val updated = simulation.applyCommand(state, MatchCommand.ActivatePower(Side.PLAYER, power))
-            if (wasReady && !updated.player.isPowerReady(power)) {
-                activated = true
-            }
-            updated
-        }
-        if (activated) {
-            val sfx = when (power) {
-                CommanderPower.OVERCHARGE -> SoundEffect.OVERCHARGE_CAST
-                CommanderPower.WAR_CRY -> SoundEffect.WAR_CRY_CAST
-            }
-            audio.playSfx(sfx)
         }
     }
 
@@ -369,7 +347,6 @@ class BastionViewModel(
 
         val minNewId = previous.nextEntityId
         val newPlayerEffects = next.player.effects.filter { it.id >= minNewId }
-        val newRivalEffects = next.rival.effects.filter { it.id >= minNewId }
         val newPlayerProjectiles = next.player.projectiles.filter { it.id >= minNewId }
 
         if (newPlayerEffects.any { it.kind == EffectKind.FROST_NOVA }) {
@@ -389,17 +366,6 @@ class BastionViewModel(
         }
         if (newPlayerProjectiles.any { it.sourceTowerType == TowerType.ARCHER }) {
             audio.playSfx(SoundEffect.ARROW_FIRE, volumeScale = 0.55f)
-        }
-
-        // Subtle distant cues when the rival triggers a Commander Power during step()
-        if (newRivalEffects.any { it.kind == EffectKind.OVERCHARGE_PULSE }) {
-            audio.playSfx(SoundEffect.OVERCHARGE_CAST, volumeScale = 0.55f)
-        }
-        if (
-            newPlayerEffects.any { it.kind == EffectKind.WAR_CRY_BURST } ||
-            newRivalEffects.any { it.kind == EffectKind.WAR_CRY_BURST }
-        ) {
-            audio.playSfx(SoundEffect.WAR_CRY_CAST, volumeScale = 0.55f)
         }
     }
 

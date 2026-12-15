@@ -505,7 +505,6 @@ private fun StatTile(
 private fun TacticalRuleBanner(modifier: Modifier = Modifier) {
     val prepSec = ArenaMapLayout.INITIAL_WAVE_DELAY_SECONDS.toInt()
     val waveSec = ArenaMapLayout.WAVE_INTERVAL_SECONDS.toInt()
-    val ecoSec = ArenaMapLayout.INCOME_TICK_SECONDS.toInt()
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -539,7 +538,7 @@ private fun TacticalRuleBanner(modifier: Modifier = Modifier) {
                     color = SovereignGoldBright
                 )
                 Text(
-                    text = "Defend mirrored round waves (every ${waveSec}s after ${prepSec}s prep) for instant kill bounties, and summon additional attackers onto your rival to permanently boost ${ecoSec}s passive gold drops.",
+                    text = "Defend mirrored round waves (every ${waveSec}s after ${prepSec}s prep) for instant kill bounties, and summon additional attackers onto your rival to permanently boost end-of-round gold payouts.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MutedSilver
                 )
@@ -659,7 +658,7 @@ private fun CommanderChallengeCard(
                     )
                     MiniMetaBadge(
                         icon = Icons.Rounded.LocalFireDepartment,
-                        label = "+${difficulty.startingIncome}/${ArenaMapLayout.INCOME_TICK_SECONDS.toInt()}s eco",
+                        label = "+${difficulty.startingIncome}/rd eco",
                         tint = tierColor
                     )
                 }

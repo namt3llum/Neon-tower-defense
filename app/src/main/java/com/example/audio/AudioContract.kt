@@ -42,8 +42,6 @@ enum class SoundEffect {
     VICTORY_FANFARE,
     DEFEAT_DIRGE,
     PYRE_BURN,
-    OVERCHARGE_CAST,
-    WAR_CRY_CAST,
     BOSS_SPAWN
 }
 

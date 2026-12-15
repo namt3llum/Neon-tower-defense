@@ -43,7 +43,6 @@ internal fun DrawScope.drawTroop25D(
     troop: TroopEntity,
     isOnPlayerBoard: Boolean,
     map: BattleMap,
-    isSummonsFrenzied: Boolean,
     pulsePhase: Float,
     spinPhase: Float,
     sprites: ArenaSpriteBank? = null
@@ -125,17 +124,6 @@ internal fun DrawScope.drawTroop25D(
             size = Size(r * 2.48f, r * 1.12f),
             style = Stroke(width = 2.5f)
         )
-    }
-
-    // 2b. War Cry frenzy haste streaks behind summoned attackers
-    if (isSummonsFrenzied && !troop.isNeutralWave) {
-        val trailDir = if (facingRight) -1f else 1f
-        for (yOff in listOf(-r * 0.55f, -r * 0.12f, r * 0.22f)) {
-            val start = Offset(bodyAnchor.x + trailDir * r * 0.55f, bodyAnchor.y + yOff)
-            val len = r * (0.85f + 0.30f * pulsePhase)
-            drawLine(PyreFlame.copy(alpha = 0.82f), start, Offset(start.x + trailDir * len, start.y), strokeWidth = (r * 0.15f).coerceAtLeast(2f), cap = StrokeCap.Round)
-            drawLine(SovereignGoldBright.copy(alpha = 0.90f), start, Offset(start.x + trailDir * len * 0.52f, start.y), strokeWidth = (r * 0.08f).coerceAtLeast(1.2f), cap = StrokeCap.Round)
-        }
     }
 
     // 3. Upright 2.5D Animated Character Model (shared 1:1 with TroopVisualPreview)

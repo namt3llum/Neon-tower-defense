@@ -570,12 +570,11 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
     val buildPlots = ArenaMapLayout.buildPlots(map)
     val unit = min(size.width, size.height)
 
-    // Subtle damped micro-camera shake on castle breaches, heavy Bombard blasts, or Overcharge/Upgrade bursts
+    // Subtle damped micro-camera shake on castle breaches, heavy Bombard blasts, or Upgrade bursts
     val blastShake = kingdom.effects.maxOfOrNull { fx ->
         val t = fx.normalizedProgress
         when (fx.kind) {
             EffectKind.BOMBARD_BLAST -> if (t < 0.35f) (1f - t / 0.35f) * 0.42f else 0f
-            EffectKind.OVERCHARGE_PULSE, EffectKind.WAR_CRY_BURST -> if (t < 0.30f) (1f - t / 0.30f) * 0.38f else 0f
             EffectKind.TOWER_UPGRADE -> if (t < 0.25f) (1f - t / 0.25f) * 0.28f else 0f
             else -> 0f
         }
@@ -652,7 +651,7 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
                 hasRealisticMap = mapBackdrop != null
             )
             if (tower != null) {
-                drawTower25D(plot, tower, isPlayer, kingdom.isOvercharged, pulsePhase, spinPhase, sprites)
+                drawTower25D(plot, tower, isPlayer, pulsePhase, spinPhase, sprites)
             } else if (isSelected && previewTowerType != null) {
                 val c = toPx(plot)
                 drawTowerMiniature25D(
@@ -679,7 +678,7 @@ private fun DrawScope.renderBattleArenaFrameWithDecor(
             .filter { it.progress >= -0.02f }
             .sortedBy { it.position(map).y }
             .forEach { troop ->
-                drawTroop25D(troop, isPlayer, map, kingdom.isSummonsFrenzied, pulsePhase, spinPhase, sprites)
+                drawTroop25D(troop, isPlayer, map, pulsePhase, spinPhase, sprites)
             }
 
         // Draw flying 2.5D arcing projectiles

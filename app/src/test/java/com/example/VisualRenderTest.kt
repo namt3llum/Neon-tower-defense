@@ -371,15 +371,14 @@ class VisualRenderTest {
             val kingdom = KingdomState(
                 side = side,
                 gold = 240,
-                baseIncomePerTick = 12,
-                summonedIncomeBonus = 26,
+                baseIncomePerTick = 40,
+                summonedIncomeBonus = 78,
                 castleHp = 30,
                 maxCastleHp = 35,
                 towers = towers,
                 troops = troops,
                 projectiles = projectiles,
-                effects = effects,
-                overchargeTimer = if (map == BattleMap.CITADEL_GAUNTLET) 4.0f else 0f
+                effects = effects
             )
 
             val bitmap = renderBitmap(width = 1080, height = 560, fileName = fileName) {

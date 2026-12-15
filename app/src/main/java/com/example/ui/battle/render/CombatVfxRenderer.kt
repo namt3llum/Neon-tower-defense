@@ -391,28 +391,6 @@ internal fun DrawScope.drawVisualEffect25D(effect: VisualEffect, isPlayer: Boole
             }
         }
 
-        EffectKind.OVERCHARGE_PULSE -> {
-            val pulseR = unit * (0.12f + t * 0.75f)
-            drawCircle(SovereignGoldBright.copy(alpha = alpha * 0.20f), pulseR, p)
-            drawCircle(SovereignGoldBright.copy(alpha = alpha * 0.92f), pulseR, p, style = Stroke(width = 3.8f))
-            drawCircle(FrostCyan.copy(alpha = alpha * 0.78f), pulseR * 0.76f, p, style = Stroke(width = 2.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
-            for (k in 0 until 8) {
-                val a = (k * PI / 4.0 + t * 0.4).toFloat()
-                drawLine(Color(0xFFFFFBEB).copy(alpha = alpha * 0.85f), Offset(p.x + cos(a) * pulseR * 0.55f, p.y + sin(a) * pulseR * 0.55f), Offset(p.x + cos(a) * pulseR * 1.08f, p.y + sin(a) * pulseR * 1.08f), strokeWidth = 2.4f, cap = StrokeCap.Round)
-            }
-            drawClampedFloatingText25D(effect.label ?: "OVERCHARGE!", p.x, p.y - unit * (0.10f + t * 0.14f), SovereignGoldBright, alpha, (unit * 0.072f).coerceIn(24f, 40f), unit, textPaint)
-        }
-
-        EffectKind.WAR_CRY_BURST -> {
-            val cryColor = if (isPlayer) CrimsonBanner else RoyalAzure
-            val cryGlow = if (isPlayer) CrimsonGlow else RoyalAzureGlow
-            val rippleR = unit * (0.10f + t * 0.55f)
-            drawCircle(cryColor.copy(alpha = alpha * 0.22f), rippleR, p)
-            drawCircle(cryGlow.copy(alpha = alpha * 0.92f), rippleR, p, style = Stroke(width = 3.6f))
-            drawCircle(SovereignGoldBright.copy(alpha = alpha * 0.82f), rippleR * 0.66f, p, style = Stroke(width = 2.4f))
-            drawClampedFloatingText25D(effect.label ?: "WAR CRY!", p.x, p.y - unit * (0.09f + t * 0.14f), cryGlow, alpha, (unit * 0.070f).coerceIn(24f, 38f), unit, textPaint)
-        }
-
         EffectKind.DEATH_BURST -> {
             val spread = unit * (0.015f + t * 0.075f)
             for (k in 0 until 6) {
@@ -426,7 +404,7 @@ internal fun DrawScope.drawVisualEffect25D(effect: VisualEffect, isPlayer: Boole
 
         EffectKind.INCOME_PAYOUT -> {
             val rawLabel = effect.label ?: return
-            val text = if (rawLabel.contains("Drop", ignoreCase = true)) rawLabel else "$rawLabel Drop"
+            val text = if (rawLabel.contains("Round", ignoreCase = true)) rawLabel else "$rawLabel Round"
             drawIncomePayoutBadge25D(text, p.x, p.y - (t * unit * 0.14f), alpha, unit, textPaint)
         }
 

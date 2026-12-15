@@ -244,8 +244,6 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         SoundEffect.CASTLE_HIT -> 180L
         SoundEffect.VICTORY_FANFARE -> 600L
         SoundEffect.DEFEAT_DIRGE -> 600L
-        SoundEffect.OVERCHARGE_CAST -> 500L
-        SoundEffect.WAR_CRY_CAST -> 500L
         SoundEffect.BOSS_SPAWN -> 700L
     }
 
@@ -260,15 +258,13 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         SoundEffect.CASTLE_HIT,
         SoundEffect.TROOP_SUMMON -> COMBAT_PITCH_JITTER
         SoundEffect.UI_CLICK -> UI_PITCH_JITTER
-        // Preserve musical pitch accuracy on harmonic fanfares, horns, powers, boss stings, and chimes
+        // Preserve musical pitch accuracy on harmonic fanfares, horns, boss stings, and chimes
         SoundEffect.TOWER_BUILD,
         SoundEffect.TOWER_UPGRADE,
         SoundEffect.INCOME_PAYOUT,
         SoundEffect.WAVE_HORN,
         SoundEffect.VICTORY_FANFARE,
         SoundEffect.DEFEAT_DIRGE,
-        SoundEffect.OVERCHARGE_CAST,
-        SoundEffect.WAR_CRY_CAST,
         SoundEffect.BOSS_SPAWN -> 0f
     }
 
@@ -287,9 +283,7 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         SoundEffect.BOMBARD_BLAST -> 0.86f
         SoundEffect.CASTLE_HIT -> 0.90f
         SoundEffect.WAVE_HORN -> 0.92f
-        SoundEffect.OVERCHARGE_CAST -> 0.92f
         SoundEffect.DEFEAT_DIRGE -> 0.92f
-        SoundEffect.WAR_CRY_CAST -> 0.94f
         SoundEffect.VICTORY_FANFARE -> 0.95f
         SoundEffect.BOSS_SPAWN -> 0.95f
     }
@@ -299,8 +293,6 @@ class BastionAudioManager(context: Context) : BastionAudioController {
         SoundEffect.DEFEAT_DIRGE,
         SoundEffect.WAVE_HORN,
         SoundEffect.CASTLE_HIT,
-        SoundEffect.OVERCHARGE_CAST,
-        SoundEffect.WAR_CRY_CAST,
         SoundEffect.BOSS_SPAWN -> 3
         SoundEffect.TOWER_BUILD,
         SoundEffect.TOWER_UPGRADE,

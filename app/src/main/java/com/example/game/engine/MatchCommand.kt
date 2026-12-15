@@ -1,7 +1,6 @@
 package com.example.game.engine
 
 import com.example.game.model.BattleState
-import com.example.game.model.CommanderPower
 import com.example.game.model.Side
 import com.example.game.model.TowerBranch
 import com.example.game.model.TowerType
@@ -40,11 +39,6 @@ sealed interface MatchCommand {
     data class SummonTroop(
         override val side: Side,
         val troopType: TroopType
-    ) : MatchCommand
-
-    data class ActivatePower(
-        override val side: Side,
-        val power: CommanderPower
     ) : MatchCommand
 }
 

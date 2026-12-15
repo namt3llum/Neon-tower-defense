@@ -41,7 +41,6 @@ internal fun DrawScope.drawTower25D(
     plot: Vec2,
     tower: TowerEntity,
     isPlayer: Boolean,
-    isOvercharged: Boolean,
     pulsePhase: Float,
     spinPhase: Float,
     sprites: ArenaSpriteBank? = null
@@ -53,9 +52,6 @@ internal fun DrawScope.drawTower25D(
         2 -> 0.065f
         3 -> 0.071f
         else -> 0.082f
-    }
-    if (isOvercharged) {
-        drawOverchargeTowerAura(c, r, pulsePhase, spinPhase)
     }
     drawTowerMiniature25D(
         baseCenter = Offset(c.x, c.y + r * 0.14f),
@@ -74,42 +70,6 @@ internal fun DrawScope.drawTower25D(
         sprites = sprites,
         branch = tower.branch
     )
-    if (isOvercharged) {
-        drawOverchargeSparks(c, r, spinPhase)
-    }
-}
-
-private fun DrawScope.drawOverchargeTowerAura(
-    center: Offset,
-    r: Float,
-    pulsePhase: Float,
-    spinPhase: Float
-) {
-    val spinRad = spinPhase * (PI * 2.0).toFloat()
-    val rx = r * (1.55f + 0.10f * pulsePhase)
-    val ry = r * (0.95f + 0.06f * pulsePhase)
-    drawOval(
-        color = SovereignGoldBright.copy(alpha = 0.22f + 0.12f * pulsePhase),
-        topLeft = Offset(center.x - rx, center.y - ry + r * 0.12f),
-        size = Size(rx * 2f, ry * 2f)
-    )
-    drawOval(
-        color = SovereignGoldBright.copy(alpha = 0.85f),
-        topLeft = Offset(center.x - r * 1.38f, center.y - r * 0.80f + r * 0.12f),
-        size = Size(r * 2.76f, r * 1.60f),
-        style = Stroke(width = 2.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f), phase = spinRad * 8f))
-    )
-}
-
-private fun DrawScope.drawOverchargeSparks(center: Offset, r: Float, spinPhase: Float) {
-    val spinRad = spinPhase * (PI * 2.0).toFloat()
-    for (k in 0 until 3) {
-        val a = spinRad * 1.6f + k * (2.0 * PI / 3.0).toFloat()
-        val sx = center.x + cos(a) * r * 1.15f
-        val sy = center.y - r * 0.35f + sin(a) * r * 0.58f
-        drawCircle(color = FrostCyan.copy(alpha = 0.7f), radius = (r * 0.16f).coerceAtLeast(2f), center = Offset(sx, sy))
-        drawCircle(color = Color.White, radius = (r * 0.08f).coerceAtLeast(1.1f), center = Offset(sx, sy))
-    }
 }
 
 private fun lv4BranchAuraColor(type: TowerType, branch: com.example.game.model.TowerBranch): Color = when (type) {
